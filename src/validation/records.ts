@@ -3,7 +3,7 @@ import { DIFFICULTIES, INITIAL_SETTINGS, INPUT_VERSION, PROBLEM_RECORD_VERSION, 
   SETTINGS_RECORD_VERSION, type AppSettings } from '../domain/settings'
 import { isObject, normalizeInput } from './input'
 
-function isUtc(value: unknown): value is string {
+export function isUtc(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value)) &&
     new Date(value).toISOString() === value
 }

@@ -4,10 +4,11 @@ import type { ProblemSet } from './domain/problems'
 import { createRepository, storageMessage } from './storage/repository'
 import { Counts, duration, ProblemInfo, QuestionTable } from './features/Problems'
 import { Register } from './features/Register'
+import { Restore } from './features/Restore'
 import './styles.css'
 
 const repository = createRepository()
-type Page = { kind: 'home' } | { kind: 'register' } | { kind: 'detail'; record: ProblemSet }
+type Page = { kind: 'home' } | { kind: 'register' } | { kind: 'restore' } | { kind: 'detail'; record: ProblemSet }
 
 function App() {
   const [page, setPage] = useState<Page>({ kind: 'home' })
@@ -34,7 +35,7 @@ function App() {
 
   function navigate(destination: Page, message = '') {
     setNotice(message)
-    if (destination.kind === 'home') setBackupError('')
+    setBackupError('')
     setPage(destination)
     window.scrollTo(0, 0)
     main.current?.focus({ preventScroll: true })
@@ -70,15 +71,16 @@ function App() {
     <header className="masthead"><div className="brand"><span aria-hidden="true">✦</span> 풀이 노트</div></header>
     <main tabIndex={-1} ref={main}>
       {notice && <p className="success callout" role="status">{notice}</p>}
+      {backupError && <p className="error callout" role="alert">{backupError}</p>}
       {page.kind === 'home' && <>
         <div className="heading">
           <div><h1>문제 세트</h1><p className="intro">문제 메타데이터와 풀이 계획을 이 브라우저에 보관하세요.</p></div>
           <div className="actions">
             <button type="button" disabled={exporting} onClick={download}>{exporting ? '내보내는 중…' : '백업 내보내기'}</button>
+            <button type="button" disabled={!records || Boolean(listError)} onClick={() => navigate({ kind: 'restore' })}>백업·복원</button>
             <button type="button" className="primary" onClick={() => navigate({ kind: 'register' })}>새 문제 세트</button>
           </div>
         </div>
-        {backupError && <p className="error callout" role="alert">{backupError}</p>}
         {listError ? <div className="panel"><p className="error" role="alert">{listError}</p>
           <button onClick={() => { setListError(''); setRecords(undefined); setReload(count => count + 1) }}>목록 다시 불러오기</button></div> :
           !records ? <p role="status">문제 세트를 불러오는 중…</p> :
@@ -91,6 +93,11 @@ function App() {
             <p className="expected"><strong>기본 예상 시간</strong> {duration(record.defaultExpectedSeconds)}</p>
           </li>)}</ul>}
       </>}
+      {page.kind === 'restore' && <Restore repository={repository} onBack={() => navigate({ kind: 'home' })}
+        onExport={download} exporting={exporting} onRestored={() => {
+          setRecords(undefined)
+          setReload(count => count + 1)
+        }} />}
       {page.kind === 'register' && <Register repository={repository} onBack={() => navigate({ kind: 'home' })}
         onSaved={record => {
           setRecords(previous => previous ? [record, ...previous] : undefined)

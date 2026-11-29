@@ -1,0 +1,185 @@
+import { useRef, useState, type ChangeEvent } from 'react'
+import { sameStoredValue, type RestorePlan, type RestoreResult } from '../domain/backup'
+import { storageMessage, type RestoreRepository } from '../storage/repository'
+import { BackupValidationError, MAX_BACKUP_BYTES, parseBackup } from '../validation/backup'
+import { localTime, RestoreConflict } from './RestoreConflict'
+
+const CONFLICTS_PER_PAGE = 12
+
+type Phase = 'idle' | 'reading' | 'validating' | 'ready' | 'confirming' | 'restoring' | 'completed' | 'failed'
+
+export function Restore({ repository, onBack, onExport, exporting, onRestored }: {
+  repository: RestoreRepository
+  onBack: () => void
+  onExport: () => void
+  exporting: boolean
+  onRestored: () => void
+}) {
+  const [phase, setPhase] = useState<Phase>('idle')
+  const [filename, setFilename] = useState('')
+  const [plan, setPlan] = useState<RestorePlan>()
+  const [conflictPage, setConflictPage] = useState(0)
+  const [replaceIds, setReplaceIds] = useState(new Set<string>())
+  const [applySettings, setApplySettings] = useState(false)
+  const [error, setError] = useState('')
+  const [result, setResult] = useState<RestoreResult>()
+  const sequence = useRef(0)
+  const running = useRef(false)
+  const confirmation = useRef<HTMLButtonElement>(null)
+
+  function resetChoices() {
+    setConflictPage(0)
+    setReplaceIds(new Set())
+    setApplySettings(false)
+  }
+
+  function discard() {
+    sequence.current++
+    resetChoices()
+    setPlan(undefined)
+    setResult(undefined)
+    setError('')
+    setFilename('')
+    setPhase('idle')
+  }
+
+  async function select(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || running.current) return
+    discard()
+    const ticket = sequence.current
+    setFilename(file.name)
+    setPhase('reading')
+    try {
+      if (file.size > MAX_BACKUP_BYTES) throw new BackupValidationError('32 MiB 이하의 백업 파일을 선택하세요.')
+      const buffer = await file.arrayBuffer()
+      if (sequence.current !== ticket) return
+      setPhase('validating')
+      const next = await repository.preview(parseBackup(buffer))
+      if (sequence.current !== ticket) return
+      setPlan(next)
+      setPhase('ready')
+    } catch (cause) {
+      if (sequence.current !== ticket) return
+      setError(cause instanceof BackupValidationError ? cause.message :
+        cause instanceof DOMException && (cause.name === 'NotReadableError' || cause.name === 'NotFoundError')
+          ? '파일을 읽을 수 없습니다. 기기에서 파일을 열 수 있는지 확인하고 다시 선택하세요.'
+          : storageMessage(cause))
+      setPhase('failed')
+    }
+  }
+
+  async function restore() {
+    if (!plan || running.current || phase !== 'confirming') return
+    running.current = true
+    setError('')
+    setPhase('restoring')
+    try {
+      const outcome = await repository.restore(plan, { replaceIds, applySettings })
+      if (outcome.kind === 'stale') {
+        setPlan(outcome.plan)
+        resetChoices()
+        setError('미리보기 이후 현재 데이터가 바뀌었습니다. 갱신된 내용과 선택을 다시 확인하세요.')
+        setPhase('ready')
+        return
+      }
+      setPlan(undefined)
+      setResult(outcome.result)
+      setPhase('completed')
+      onRestored()
+    } catch (cause) {
+      setError(cause instanceof BackupValidationError ? cause.message : storageMessage(cause))
+      setPhase('failed')
+    } finally {
+      running.current = false
+    }
+  }
+
+  const busy = phase === 'restoring'
+  const confirming = phase === 'confirming'
+  const firstConflict = conflictPage * CONFLICTS_PER_PAGE
+  const lastConflict = Math.min(firstConflict + CONFLICTS_PER_PAGE, plan?.conflicts.length ?? 0)
+  const changeSettings = plan && !sameStoredValue(plan.snapshot.appSettings, plan.backup.envelope.data.appSettings)
+
+  return <>
+    <button type="button" className="plain" disabled={busy} onClick={() => { discard(); onBack() }}>문제 세트 목록</button>
+    <h1>백업·복원</h1>
+    <section className="panel" aria-labelledby="export-title">
+      <h2 id="export-title">현재 데이터 백업</h2>
+      <button type="button" disabled={exporting || busy} onClick={onExport}>
+        {exporting ? '내보내는 중…' : '백업 내보내기'}
+      </button>
+    </section>
+    <section className="panel" aria-labelledby="restore-title">
+      <h2 id="restore-title">백업 파일 복원</h2>
+      <p>풀이 노트에서 내보낸 데이터 백업 JSON을 선택하세요. 파일을 선택하면 먼저 미리보기를 표시합니다.</p>
+      <label className="file-button">백업 JSON 파일 선택
+        <input type="file" accept=".json,application/json" disabled={busy} onChange={select} />
+      </label>
+      {filename && <p className="muted">{filename}</p>}
+      {phase === 'reading' && <p role="status">파일 읽는 중…</p>}
+      {phase === 'validating' && <p role="status">백업 검증 중…</p>}
+      {busy && <p role="status">복원 중…</p>}
+      {error && <p role="alert" className="error">{phase === 'failed' && <strong>처리 실패 · </strong>}{error}</p>}
+      {filename && !plan && !result && <button type="button" disabled={busy} onClick={discard}>파일 선택 취소</button>}
+    </section>
+    {plan && <section className="panel" aria-labelledby="preview-restore-title">
+      <h2 id="preview-restore-title">복원 미리보기</h2>
+      {phase === 'ready' && <p role="status">복원 준비됨</p>}
+      <p>백업 생성 시각 <time dateTime={plan.backup.envelope.exportedAt}>{localTime(plan.backup.envelope.exportedAt)}</time></p>
+      <dl className="restore-totals">
+        <div><dt>백업 문제 세트</dt><dd>{plan.backup.envelope.data.problemSets.length}개</dd></div>
+        <div><dt>추가 예정</dt><dd>{plan.additions.length}개</dd></div>
+        <div><dt>동일하여 건너뜀</dt><dd>{plan.identicalCount}개</dd></div>
+        <div><dt>충돌</dt><dd>{plan.conflicts.length}개</dd></div>
+        <div><dt>바꾸기 예정</dt><dd>{replaceIds.size}개</dd></div>
+        <div><dt>현재 유지 예정</dt><dd>{plan.conflicts.length - replaceIds.size}개</dd></div>
+      </dl>
+      {plan.conflicts.slice(firstConflict, lastConflict).map(item => <RestoreConflict key={item.current.id} item={item}
+        replace={replaceIds.has(item.current.id)} disabled={busy || confirming}
+        onChange={replace => setReplaceIds(previous => {
+          const next = new Set(previous)
+          if (replace) next.add(item.current.id)
+          else next.delete(item.current.id)
+          return next
+        })} />)}
+      {plan.conflicts.length > CONFLICTS_PER_PAGE && <div className="actions">
+        <button type="button" disabled={busy || confirming || conflictPage === 0}
+          onClick={() => setConflictPage(page => page - 1)}>이전 충돌</button>
+        <span>{firstConflict + 1}~{lastConflict} / {plan.conflicts.length}개</span>
+        <button type="button" disabled={busy || confirming || lastConflict === plan.conflicts.length}
+          onClick={() => setConflictPage(page => page + 1)}>다음 충돌</button>
+      </div>}
+      <label className="restore-check">
+        <input type="checkbox" checked={applySettings} disabled={busy || confirming}
+          onChange={event => setApplySettings(event.target.checked)} />
+        백업의 설정도 적용
+      </label>
+      <p>{applySettings && changeSettings ? '백업 설정으로 변경 예정' :
+        applySettings ? '백업 설정과 현재 설정이 동일합니다.' : '현재 설정 유지'}</p>
+      {(replaceIds.size > 0 || (applySettings && changeSettings)) &&
+        <p className="warning">현재 내용이 바뀝니다. 적용하기 전에 위에서 현재 데이터를 백업하는 것을 권장합니다.</p>}
+      {confirming ? <div className="restore-confirm">
+        <h3>선택한 내용으로 복원할까요?</h3>
+        <p>미리보기에 표시된 추가, 바꾸기, 설정 선택을 적용합니다.</p>
+        <div className="actions">
+          <button ref={confirmation} type="button" className="primary" onClick={restore}>복원 실행</button>
+          <button type="button" onClick={discard}>복원 취소</button>
+        </div>
+      </div> : <div className="actions">
+        <button type="button" className="primary" disabled={busy} onClick={() => {
+          setPhase('confirming')
+          requestAnimationFrame(() => confirmation.current?.focus())
+        }}>복원 확인</button>
+        <button type="button" disabled={busy} onClick={discard}>복원 취소</button>
+      </div>}
+    </section>}
+    {result && <section className="panel" aria-labelledby="restored-title">
+      <h2 id="restored-title">복원 완료</h2>
+      <p role="status">추가 {result.added}개 · 바꾼 항목 {result.replaced}개 · 동일하여 건너뜀 {result.identical}개 · 현재 내용 유지 {result.kept}개</p>
+      <p>{result.settingsChanged ? '백업의 설정을 적용했습니다.' : '현재 설정을 유지했습니다.'}</p>
+      <p>완료 시각 <time dateTime={result.completedAt}>{localTime(result.completedAt)}</time></p>
+    </section>}
+  </>
+}

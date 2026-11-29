@@ -64,3 +64,27 @@ th:nth-child(3) { width: 47%; }
 .callout { padding: 10px 14px; border-radius: 8px; background: white; }
 .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 @media (max-width: 480px) { main, .brand { padding-inline: 14px; } th:nth-child(3) { width: 37%; } }
+
+.restore-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(122px, 1fr)); gap: 8px; }
+.restore-totals > div, .restore-version { border-radius: 8px; background: #f2f5f9; padding: 10px; min-width: 0; }
+.restore-totals dt { color: var(--muted); font-size: .88rem; }
+.restore-totals dd { margin: 2px 0 0; font-weight: 750; }
+.restore-conflict { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 8px; }
+.restore-compare { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.restore-version h4 { margin: 0; }
+.restore-version dl, .restore-order { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 4px 8px; }
+.restore-version dt, .restore-order dt { color: var(--muted); }
+.restore-version dd, .restore-order dd { margin: 0; }
+.restore-diff th:first-child { width: 16%; }
+.restore-diff th:nth-child(3) { width: auto; }
+.restore-choice { display: block; margin-block: 12px; font-weight: 700; }
+.restore-choice select {
+  display: block; font: inherit; background: white; color: inherit; border-radius: 8px;
+  border: 1px solid #879ab6; padding: 7px 10px; max-width: 100%; min-height: 44px;
+}
+.restore-check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 700; }
+.restore-check input { width: 22px; height: 22px; accent-color: var(--blue); }
+.restore-confirm { border-top: 1px solid var(--line); padding-top: 4px; }
+@media (max-width: 520px) {
+  .restore-compare { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,114 @@
+{
+  "appIdentifier": "study-pace",
+  "appVersion": "0.1.0",
+  "backupFormatVersion": 1,
+  "databaseSchemaVersion": 1,
+  "exportedAt": "2026-11-29T13:50:33.433Z",
+  "scope": {
+    "stores": [
+      "problemSets",
+      "appSettings"
+    ],
+    "problemSetCount": 1,
+    "appSettingsCount": 1
+  },
+  "data": {
+    "problemSets": [
+      {
+        "title": "대수 연습 1",
+        "subject": "수학",
+        "questions": [
+          {
+            "number": "1",
+            "difficulty": "하",
+            "concepts": [
+              "지수법칙"
+            ],
+            "estimatedSeconds": 60
+          },
+          {
+            "number": "01",
+            "difficulty": "중",
+            "concepts": [
+              "로그의 성질"
+            ]
+          },
+          {
+            "number": "3-1",
+            "difficulty": "상",
+            "concepts": [
+              "지수함수",
+              "방정식"
+            ],
+            "estimatedSeconds": 240
+          }
+        ],
+        "id": "3d4584fa-be10-488f-bd83-a7a9b586d1bd",
+        "defaultExpectedSeconds": 492,
+        "recordVersion": 1,
+        "createdAt": "2026-11-29T13:50:33.322Z",
+        "updatedAt": "2026-11-29T13:50:33.322Z"
+      }
+    ],
+    "appSettings": [
+      {
+        "id": "default",
+        "recordVersion": 1,
+        "initialSettings": {
+          "version": 1,
+          "difficulty": {
+            "하": {
+              "timeWeight": 1,
+              "correctProbability": 0.95,
+              "variation": 0.2
+            },
+            "중": {
+              "timeWeight": 2,
+              "correctProbability": 0.8,
+              "variation": 0.3
+            },
+            "상": {
+              "timeWeight": 4,
+              "correctProbability": 0.5,
+              "variation": 0.4
+            }
+          },
+          "conditions": [
+            {
+              "name": "매우 좋음",
+              "probability": 0.05,
+              "timeMultiplier": 0.9,
+              "accuracyOffset": 0.05
+            },
+            {
+              "name": "좋음",
+              "probability": 0.2,
+              "timeMultiplier": 0.95,
+              "accuracyOffset": 0.03
+            },
+            {
+              "name": "보통",
+              "probability": 0.5,
+              "timeMultiplier": 1,
+              "accuracyOffset": 0
+            },
+            {
+              "name": "나쁨",
+              "probability": 0.2,
+              "timeMultiplier": 1.05,
+              "accuracyOffset": -0.03
+            },
+            {
+              "name": "매우 나쁨",
+              "probability": 0.05,
+              "timeMultiplier": 1.1,
+              "accuracyOffset": -0.05
+            }
+          ],
+          "personalizationPriorSize": 20
+        },
+        "updatedAt": "2026-11-29T13:50:33.040Z"
+      }
+    ]
+  }
+}

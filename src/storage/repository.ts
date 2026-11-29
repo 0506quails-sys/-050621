@@ -1,26 +1,24 @@
+import { planRestore, sameStoredValue, type BackupData, type BackupEnvelope, type RestoreChoices,
+  type RestoreOutcome, type RestorePlan, type ValidatedBackup } from '../domain/backup'
 import type { ProblemInput, ProblemSet } from '../domain/problems'
 import { APP_IDENTIFIER, APP_VERSION, BACKUP_VERSION, DATABASE_VERSION, INITIAL_SETTINGS,
   PROBLEM_RECORD_VERSION, SETTINGS_ID, SETTINGS_RECORD_VERSION, type AppSettings } from '../domain/settings'
+import { validateBackup } from '../validation/backup'
 import { validProblem, validSettings } from '../validation/records'
 
 export const DB_NAME = APP_IDENTIFIER
 const PROBLEMS = 'problemSets'
 const SETTINGS = 'appSettings'
 
-export interface Backup {
-  appIdentifier: string
-  backupFormatVersion: number
-  databaseSchemaVersion: number
-  appVersion: string
-  exportedAt: string
-  scope: { stores: string[]; problemSetCount: number; appSettingsCount: number }
-  data: { problemSets: ProblemSet[]; appSettings: AppSettings[] }
-}
-
 export interface Repository {
   list(): Promise<ProblemSet[]>
   add(input: ProblemInput, total: number): Promise<ProblemSet>
-  backup(): Promise<Backup>
+  backup(): Promise<BackupEnvelope>
+}
+
+export interface RestoreRepository {
+  preview(backup: ValidatedBackup): Promise<RestorePlan>
+  restore(plan: RestorePlan, choices: RestoreChoices): Promise<RestoreOutcome>
 }
 
 export function storageMessage(error: unknown) {
@@ -44,6 +42,35 @@ function complete(transaction: IDBTransaction) {
   })
 }
 
+const BACKUP_STORES = [PROBLEMS, SETTINGS]
+
+async function withBackupData<T>(db: IDBDatabase, mode: IDBTransactionMode,
+  useData: (data: BackupData, transaction: IDBTransaction) => T): Promise<T> {
+  const transaction = db.transaction(BACKUP_STORES, mode)
+  const done = complete(transaction)
+  const problems = transaction.objectStore(PROBLEMS).getAll()
+  const settings = transaction.objectStore(SETTINGS).getAll()
+  const result = new Promise<T>((resolve, reject) => {
+    // This request is queued last. Schedule all writes synchronously while its
+    // success callback keeps the same transaction active, including on Safari.
+    settings.onsuccess = () => {
+      try {
+        const problemSets: unknown[] = problems.result
+        const appSettings: unknown[] = settings.result
+        if (!problemSets.every(validProblem) || appSettings.length !== 1 || !appSettings.every(validSettings)) {
+          throw new DOMException('Invalid stored records', 'DataValidationError')
+        }
+        resolve(useData({ problemSets, appSettings }, transaction))
+      } catch (error) {
+        reject(error)
+        transaction.abort()
+      }
+    }
+  })
+  const [value] = await Promise.all([result, done])
+  return value
+}
+
 function migrate(db: IDBDatabase, oldVersion: number) {
   if (oldVersion < 1) {
     db.createObjectStore(PROBLEMS, { keyPath: 'id' })
@@ -65,7 +92,7 @@ function createId() {
     hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
-export function createRepository(factory?: IDBFactory): Repository {
+export function createRepository(factory?: IDBFactory): Repository & RestoreRepository {
   let connection: Promise<IDBDatabase> | undefined
 
   function open() {
@@ -135,23 +162,40 @@ export function createRepository(factory?: IDBFactory): Repository {
       return record
     },
     async backup() {
-      const db = await open()
-      const stores = [PROBLEMS, SETTINGS]
-      const transaction = db.transaction(stores, 'readonly')
-      const problems = transaction.objectStore(PROBLEMS).getAll()
-      const settings = transaction.objectStore(SETTINGS).getAll()
-      await complete(transaction)
-      const problemSets: unknown[] = problems.result
-      const appSettings: unknown[] = settings.result
-      if (!problemSets.every(validProblem) || appSettings.length !== 1 || !appSettings.every(validSettings)) {
-        throw new DOMException('Invalid backup records', 'DataValidationError')
-      }
-      return {
+      return withBackupData(await open(), 'readonly', data => ({
         appIdentifier: APP_IDENTIFIER, appVersion: APP_VERSION, backupFormatVersion: BACKUP_VERSION,
         databaseSchemaVersion: DATABASE_VERSION, exportedAt: new Date().toISOString(),
-        scope: { stores, problemSetCount: problemSets.length, appSettingsCount: appSettings.length },
-        data: { problemSets, appSettings },
-      }
+        scope: { stores: [...BACKUP_STORES], problemSetCount: data.problemSets.length, appSettingsCount: data.appSettings.length },
+        data,
+      }))
+    },
+    async preview(backup) {
+      return withBackupData(await open(), 'readonly', data => planRestore(backup, data))
+    },
+    async restore(plan, choices) {
+      // Detach from caller-owned data before the async transaction starts.
+      const backup = validateBackup(structuredClone(plan.backup.envelope))
+      const replaceIds = new Set(choices.replaceIds)
+      const { applySettings } = choices
+      const expected = structuredClone(plan.snapshot)
+      const outcome = await withBackupData<RestoreOutcome>(await open(), 'readwrite', (data, transaction) => {
+        const current = planRestore(backup, data)
+        if (!sameStoredValue(data, expected)) return { kind: 'stale', plan: current }
+        const replacements = current.conflicts.filter(item => replaceIds.has(item.incoming.id))
+        const problems = transaction.objectStore(PROBLEMS)
+        for (const record of current.additions) problems.add(record)
+        for (const { incoming } of replacements) problems.put(incoming)
+        const incomingSettings = backup.envelope.data.appSettings
+        const settingsChanged = applySettings && !sameStoredValue(data.appSettings, incomingSettings)
+        if (settingsChanged) transaction.objectStore(SETTINGS).put(incomingSettings[0])
+        return { kind: 'complete', result: {
+          added: current.additions.length, replaced: replacements.length,
+          identical: current.identicalCount, kept: current.conflicts.length - replacements.length,
+          settingsChanged, completedAt: '',
+        } }
+      })
+      if (outcome.kind === 'complete') outcome.result.completedAt = new Date().toISOString()
+      return outcome
     },
   }
 }
