@@ -5,8 +5,8 @@ import { storageMessage, type Repository } from '../storage/repository'
 import { ProblemInfo, QuestionTable } from './Problems'
 import { sampleJson } from './sample'
 
-export function Register({ repository, onSaved, onBack }: {
-  repository: Repository; onSaved: (record: ProblemSet) => void; onBack: () => void
+export function Register({ repository, onSaved, beginWrite, endWrite }: {
+  repository: Repository; onSaved: (record: ProblemSet) => void; beginWrite?: () => boolean; endWrite?: () => void
 }) {
   const [source, setSource] = useState('')
   const [result, setResult] = useState<ReturnType<typeof parseInput>>()
@@ -76,19 +76,27 @@ export function Register({ repository, onSaved, onBack }: {
       timeInput.current?.focus()
       return
     }
+    if (beginWrite && !beginWrite()) return
     saving.current = true
     setBusy(true)
+    let record: ProblemSet
     try {
-      onSaved(await repository.add(result.data, total))
+      record = await repository.add(result.data, total)
     } catch (error) {
       setSaveError(storageMessage(error))
+      return
+    } finally {
       saving.current = false
       setBusy(false)
+      endWrite?.()
     }
+    setInput('')
+    setMinutes('')
+    setSeconds('0')
+    onSaved(record)
   }
 
   return <>
-    <button type="button" className="plain" onClick={onBack} disabled={busy}>문제 세트 목록</button>
     <h1>새 문제 세트 등록</h1>
     <p className="intro">GPT에서 받은 문제 메타데이터를 확인한 뒤 전체 예상 시간을 입력하세요.</p>
     <form noValidate onSubmit={save}>

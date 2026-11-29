@@ -8,12 +8,14 @@ const CONFLICTS_PER_PAGE = 12
 
 type Phase = 'idle' | 'reading' | 'validating' | 'ready' | 'confirming' | 'restoring' | 'completed' | 'failed'
 
-export function Restore({ repository, onBack, onExport, exporting, onRestored }: {
+export function Restore({ repository, onExport, exporting, onRestored, beginWrite, endWrite, available }: {
   repository: RestoreRepository
-  onBack: () => void
   onExport: () => void
   exporting: boolean
   onRestored: () => void
+  beginWrite: () => boolean
+  endWrite: () => void
+  available: boolean
 }) {
   const [phase, setPhase] = useState<Phase>('idle')
   const [filename, setFilename] = useState('')
@@ -72,6 +74,7 @@ export function Restore({ repository, onBack, onExport, exporting, onRestored }:
 
   async function restore() {
     if (!plan || running.current || phase !== 'confirming') return
+    if (!beginWrite()) return
     running.current = true
     setError('')
     setPhase('restoring')
@@ -93,6 +96,7 @@ export function Restore({ repository, onBack, onExport, exporting, onRestored }:
       setPhase('failed')
     } finally {
       running.current = false
+      endWrite()
     }
   }
 
@@ -103,7 +107,6 @@ export function Restore({ repository, onBack, onExport, exporting, onRestored }:
   const changeSettings = plan && !sameStoredValue(plan.snapshot.appSettings, plan.backup.envelope.data.appSettings)
 
   return <>
-    <button type="button" className="plain" disabled={busy} onClick={() => { discard(); onBack() }}>문제 세트 목록</button>
     <h1>백업·복원</h1>
     <section className="panel" aria-labelledby="export-title">
       <h2 id="export-title">현재 데이터 백업</h2>
@@ -115,7 +118,7 @@ export function Restore({ repository, onBack, onExport, exporting, onRestored }:
       <h2 id="restore-title">백업 파일 복원</h2>
       <p>풀이 노트에서 내보낸 데이터 백업 JSON을 선택하세요. 파일을 선택하면 먼저 미리보기를 표시합니다.</p>
       <label className="file-button">백업 JSON 파일 선택
-        <input type="file" accept=".json,application/json" disabled={busy} onChange={select} />
+        <input type="file" accept=".json,application/json" disabled={busy || !available} onChange={select} />
       </label>
       {filename && <p className="muted">{filename}</p>}
       {phase === 'reading' && <p role="status">파일 읽는 중…</p>}

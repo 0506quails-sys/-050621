@@ -35,3 +35,14 @@ export interface AppSettings {
   initialSettings: typeof INITIAL_SETTINGS
   updatedAt: string
 }
+
+// Preview engine settings are independent of the persisted v1 AppSettings schema.
+export const SIMULATION_SETTINGS = {
+  version: 1,
+  difficulty: INITIAL_SETTINGS.difficulty,
+  conditions: INITIAL_SETTINGS.conditions,
+  deviationRatio: 0.5,
+  maxVariationDraws: 128,
+  stall: { probability: 0.05, minFraction: 0.10, maxFraction: 0.30 },
+}
+export type SimulationSettings = typeof SIMULATION_SETTINGS

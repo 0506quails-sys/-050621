@@ -5,18 +5,22 @@ import { createRepository, storageMessage } from './storage/repository'
 import { Counts, duration, ProblemInfo, QuestionTable } from './features/Problems'
 import { Register } from './features/Register'
 import { Restore } from './features/Restore'
+import { Simulation, type SimulationDraft } from './features/Simulation'
+import { useNavigation, type Route } from './navigation'
 import './styles.css'
 
 const repository = createRepository()
-type Page = { kind: 'home' } | { kind: 'register' } | { kind: 'restore' } | { kind: 'detail'; record: ProblemSet }
 
 function App() {
-  const [page, setPage] = useState<Page>({ kind: 'home' })
+  const navigation = useNavigation()
+  const page = navigation.route
+  const [drafts, setDrafts] = useState(new Map<string, SimulationDraft>())
+  const writePending = useRef(false)
+  const [writing, setWriting] = useState(false)
   const [records, setRecords] = useState<ProblemSet[]>()
   const [listError, setListError] = useState('')
   const [reload, setReload] = useState(0)
-  const [notice, setNotice] = useState('')
-  const [backupError, setBackupError] = useState('')
+  const [feedback, setFeedback] = useState<{ route: Route; text: string; error?: boolean }>()
   const [exporting, setExporting] = useState(false)
   const exportLock = useRef(false)
   const main = useRef<HTMLElement>(null)
@@ -33,20 +37,44 @@ function App() {
     return () => { active = false }
   }, [reload])
 
-  function navigate(destination: Page, message = '') {
-    setNotice(message)
-    setBackupError('')
-    setPage(destination)
+  useEffect(() => {
     window.scrollTo(0, 0)
     main.current?.focus({ preventScroll: true })
+  }, [page])
+
+  useEffect(() => {
+    if (!writing) return
+    const protectWrite = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', protectWrite)
+    return () => window.removeEventListener('beforeunload', protectWrite)
+  }, [writing])
+
+  function beginWrite() {
+    if (writePending.current) return false
+    writePending.current = true
+    setWriting(true)
+    return true
   }
+
+  function endWrite() {
+    writePending.current = false
+    setWriting(false)
+  }
+
+  function navigate(destination: Route) {
+    if (!writePending.current) navigation.show(destination)
+  }
+
+  const record = 'id' in page ? records?.find(item => item.id === page.id) : undefined
 
   async function download() {
     if (exportLock.current) return
     exportLock.current = true
     setExporting(true)
-    setNotice('')
-    setBackupError('')
+    setFeedback(undefined)
     try {
       const backup = await repository.backup()
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' })
@@ -58,9 +86,9 @@ function App() {
       link.click()
       link.remove()
       window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
-      setNotice('백업 다운로드를 요청했습니다. 브라우저의 다운로드 목록을 확인하세요.')
+      setFeedback({ route: page, text: '백업 다운로드를 요청했습니다. 브라우저의 다운로드 목록을 확인하세요.' })
     } catch (error) {
-      setBackupError(storageMessage(error))
+      setFeedback({ route: page, text: storageMessage(error), error: true })
     } finally {
       setExporting(false)
       exportLock.current = false
@@ -70,15 +98,18 @@ function App() {
   return <>
     <header className="masthead"><div className="brand"><span aria-hidden="true">✦</span> 풀이 노트</div></header>
     <main tabIndex={-1} ref={main}>
-      {notice && <p className="success callout" role="status">{notice}</p>}
-      {backupError && <p className="error callout" role="alert">{backupError}</p>}
+      {feedback?.route === page && <p className={feedback.error ? 'error callout' : 'success callout'}
+        role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+      {page.kind !== 'home' && <button type="button" className="plain back-button" aria-label="뒤로" disabled={writing}
+        onClick={() => { if (!writePending.current) navigation.back() }}>← 뒤로</button>}
+      {writing && page.kind !== 'register' && page.kind !== 'restore' && <p role="status">저장 작업을 완료하는 중입니다.</p>}
       {page.kind === 'home' && <>
         <div className="heading">
           <div><h1>문제 세트</h1><p className="intro">문제 메타데이터와 풀이 계획을 이 브라우저에 보관하세요.</p></div>
           <div className="actions">
             <button type="button" disabled={exporting} onClick={download}>{exporting ? '내보내는 중…' : '백업 내보내기'}</button>
-            <button type="button" disabled={!records || Boolean(listError)} onClick={() => navigate({ kind: 'restore' })}>백업·복원</button>
-            <button type="button" className="primary" onClick={() => navigate({ kind: 'register' })}>새 문제 세트</button>
+            <button type="button" disabled={writing || !records || Boolean(listError)} onClick={() => navigate({ kind: 'restore' })}>백업·복원</button>
+            <button type="button" className="primary" disabled={writing} onClick={() => navigate({ kind: 'register' })}>새 문제 세트</button>
           </div>
         </div>
         {listError ? <div className="panel"><p className="error" role="alert">{listError}</p>
@@ -88,32 +119,47 @@ function App() {
             <h2>아직 등록한 문제 세트가 없어요</h2><p>GPT에서 받은 JSON을 붙여넣거나 파일로 선택해 첫 문제 세트를 등록하세요.</p></section> :
           <ul className="cards">{records.map(record => <li className="panel card" key={record.id}>
             <p className="subject">{record.subject}</p><h2><button className="plain" type="button"
-              onClick={() => navigate({ kind: 'detail', record })}>{record.title}</button></h2>
+              disabled={writing} onClick={() => navigate({ kind: 'detail', id: record.id })}>{record.title}</button></h2>
             <Counts questions={record.questions} />
             <p className="expected"><strong>기본 예상 시간</strong> {duration(record.defaultExpectedSeconds)}</p>
           </li>)}</ul>}
       </>}
-      {page.kind === 'restore' && <Restore repository={repository} onBack={() => navigate({ kind: 'home' })}
-        onExport={download} exporting={exporting} onRestored={() => {
-          setRecords(undefined)
+      <div hidden={page.kind !== 'restore'}>
+        <Restore repository={repository} onExport={download} exporting={exporting} available={Boolean(records) && !listError}
+          beginWrite={beginWrite} endWrite={endWrite} onRestored={() => {
+            setRecords(undefined)
+            setReload(count => count + 1)
+          }} />
+      </div>
+      <div hidden={page.kind !== 'register'}>
+        <Register repository={repository} beginWrite={beginWrite} endWrite={endWrite} onSaved={saved => {
+          setRecords(previous => previous ? [saved, ...previous] : undefined)
           setReload(count => count + 1)
-        }} />}
-      {page.kind === 'register' && <Register repository={repository} onBack={() => navigate({ kind: 'home' })}
-        onSaved={record => {
-          setRecords(previous => previous ? [record, ...previous] : undefined)
-          setReload(count => count + 1)
-          navigate({ kind: 'detail', record }, '문제 세트를 저장했습니다.')
-        }} />}
-      {page.kind === 'detail' && <>
-        <button className="plain" type="button" onClick={() => navigate({ kind: 'home' })}>문제 세트 목록</button>
+          // A browser Back during a write can change the view without remounting the form.
+          if (navigation.current.current.kind === 'register') {
+            const destination = { kind: 'detail', id: saved.id } as const
+            navigation.show(destination, true)
+            setFeedback({ route: destination, text: '문제 세트를 저장했습니다.' })
+          }
+        }} />
+      </div>
+      {('id' in page && !record) && <p role={listError || records ? 'alert' : 'status'}>
+        {listError || (records ? '문제 세트를 찾을 수 없습니다. 목록에서 다시 선택하세요.' : '문제 세트를 불러오는 중…')}
+      </p>}
+      {page.kind === 'detail' && record && <>
         <h1>문제 세트 상세</h1>
-        <section className="panel"><ProblemInfo data={page.record} total={page.record.defaultExpectedSeconds} />
-          <p className="muted">등록일 <time dateTime={page.record.createdAt}>
-            {new Date(page.record.createdAt).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })}
+        <section className="panel"><ProblemInfo data={record} total={record.defaultExpectedSeconds} />
+          <p className="muted">등록일 <time dateTime={record.createdAt}>
+            {new Date(record.createdAt).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })}
           </time></p>
-          <QuestionTable questions={page.record.questions} />
+          <button type="button" disabled={writing} onClick={() => navigate({ kind: 'simulation', id: record.id })}>
+            경쟁자 시뮬레이션 확인
+          </button>
+          <QuestionTable questions={record.questions} />
         </section>
       </>}
+      {page.kind === 'simulation' && record && <Simulation key={record.id} record={record} draft={drafts.get(record.id)}
+        onChange={draft => setDrafts(previous => new Map(previous).set(record.id, draft))} />}
     </main>
   </>
 }

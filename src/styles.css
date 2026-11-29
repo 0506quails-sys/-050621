@@ -88,3 +88,10 @@ th:nth-child(3) { width: 47%; }
 @media (max-width: 520px) {
   .restore-compare { grid-template-columns: 1fr; }
 }
+
+button.back-button { padding-inline: 12px; }
+.simulation-scroll { overflow-x: auto; }
+.simulation-table { min-width: 410px; }
+.simulation-table th:nth-child(1) { width: 16%; }
+.simulation-table th:nth-child(2) { width: 38%; }
+.simulation-table th:nth-child(3) { width: 24%; }

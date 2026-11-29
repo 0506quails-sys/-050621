@@ -1,3 +1,4 @@
+import { APP_VERSION } from '../src/domain/settings'
 import { IDBFactory } from 'fake-indexeddb'
 import { expect, test, vi } from 'vitest'
 import type { BackupEnvelope } from '../src/domain/backup'
@@ -41,7 +42,7 @@ test('restores a real stage 1 file and preserves current-version backup data in 
     kind: 'complete', result: { added: 1, settingsChanged: true },
   })
   const exported = await source.backup()
-  expect(exported.appVersion).toBe('0.2.0')
+  expect(exported.appVersion).toBe(APP_VERSION)
   expect(exported.backupFormatVersion).toBe(1)
   expect(exported.data).toEqual(original.envelope.data)
   const target = await testRepository()

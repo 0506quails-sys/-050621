@@ -34,14 +34,14 @@ test('registers and reloads at a repository path and downloads a consistent back
     return JSON.parse(await readFile(await file.path(), 'utf8'))
   }
 
-  await page.getByRole('button', { name: '문제 세트 목록' }).tap()
+  await page.getByRole('button', { name: '뒤로', exact: true }).tap()
   const before = await downloadBackup()
   await page.reload()
   await page.getByRole('button', { name: sample.title }).tap()
   await expect(page.getByText(/8분 12초/)).toBeVisible()
   await expect(page.getByRole('row', { name: /3-1/ })).toContainText('지수함수, 방정식')
   await page.screenshot({ path: test.info().outputPath('tablet-detail.png'), fullPage: true })
-  await page.getByRole('button', { name: '문제 세트 목록' }).tap()
+  await page.getByRole('button', { name: '뒤로', exact: true }).tap()
   const after = await downloadBackup()
   expect(after.data).toEqual(before.data)
   expect(after).toMatchObject({ backupFormatVersion: 1, scope: { problemSetCount: 1, appSettingsCount: 1 } })
@@ -55,7 +55,7 @@ test('registers and reloads at a repository path and downloads a consistent back
 test('checks uploaded JSON content and renders supplied titles as text', async ({ page }) => {
   await page.goto('/study-pace/')
   await page.getByRole('button', { name: '새 문제 세트' }).tap()
-  const fileInput = page.getByLabel('JSON 파일 선택')
+  const fileInput = page.getByLabel('JSON 파일 선택', { exact: true })
   await fileInput.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{broken') })
   await expect(page.getByRole('alert')).toContainText('JSON 문법')
   await expect(page.getByRole('button', { name: '문제 세트 저장' })).toBeDisabled()
