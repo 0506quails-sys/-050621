@@ -1,3 +1,5 @@
+import { isActive, type RaceSession } from './domain/race'
+import { RaceRecord, RaceSetup, RaceView, raceLabels } from './features/Race'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ProblemSet } from './domain/problems'
@@ -17,6 +19,8 @@ function App() {
   const [drafts, setDrafts] = useState(new Map<string, SimulationDraft>())
   const writePending = useRef(false)
   const [writing, setWriting] = useState(false)
+  const [races, setRaces] = useState<RaceSession[]>()
+  const [raceError, setRaceError] = useState('')
   const [records, setRecords] = useState<ProblemSet[]>()
   const [listError, setListError] = useState('')
   const [reload, setReload] = useState(0)
@@ -36,6 +40,44 @@ function App() {
     })
     return () => { active = false }
   }, [reload])
+
+  useEffect(() => {
+    let current = true
+    let latest = 0
+    function refresh() {
+      const request = ++latest
+      repository.races().then(items => {
+        if (current && request === latest) { setRaces(items); setRaceError('') }
+      }).catch(error => { if (current) setRaceError(storageMessage(error)) })
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      current = false
+      window.removeEventListener('focus', refresh)
+    }
+  }, [page, reload])
+
+  function onRaceChanged(race: RaceSession) {
+    setRaces(previous => {
+      const existing = previous?.find(item => item.id === race.id)
+      if (existing && existing.revision > race.revision) return previous
+      return [race, ...(previous ?? []).filter(item => item.id !== race.id)].sort((a, b) => b.preparedAt - a.preparedAt)
+    })
+  }
+
+  async function prepareRace(id: string, expected: number) {
+    if (!beginWrite()) return
+    try {
+      const race = await repository.prepareRace(id, expected)
+      onRaceChanged(race)
+      const current = navigation.current.current
+      if (current.kind === 'race-setup' && current.id === id) navigation.show({ kind: 'race', id: race.id }, true)
+    } catch (error) {
+      setReload(count => count + 1)
+      throw error
+    } finally { endWrite() }
+  }
 
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -68,7 +110,11 @@ function App() {
     if (!writePending.current) navigation.show(destination)
   }
 
-  const record = 'id' in page ? records?.find(item => item.id === page.id) : undefined
+  const problemPage = page.kind === 'detail' || page.kind === 'simulation' || page.kind === 'race-setup'
+  const record = problemPage ? records?.find(item => item.id === page.id) : undefined
+  const activeRace = races?.find(race => isActive(race.status))
+  const viewedRace = page.kind === 'race' ? races?.find(item => item.id === page.id) : undefined
+  const mountedRace = activeRace ?? viewedRace
 
   async function download() {
     if (exportLock.current) return
@@ -109,9 +155,16 @@ function App() {
           <div className="actions">
             <button type="button" disabled={exporting} onClick={download}>{exporting ? '내보내는 중…' : '백업 내보내기'}</button>
             <button type="button" disabled={writing || !records || Boolean(listError)} onClick={() => navigate({ kind: 'restore' })}>백업·복원</button>
+            <button type="button" disabled={writing} onClick={() => navigate({ kind: 'history' })}>경쟁 기록</button>
             <button type="button" className="primary" disabled={writing} onClick={() => navigate({ kind: 'register' })}>새 문제 세트</button>
           </div>
         </div>
+        {raceError && <p role="alert" className="error">{raceError}</p>}
+        {activeRace && <section className="panel">
+          <p>{activeRace.plan.problemSet.title} · {raceLabels[activeRace.status]}</p>
+          <button type="button" className="primary" disabled={writing}
+            onClick={() => navigate({ kind: 'race', id: activeRace.id })}>진행 중 경쟁으로 돌아가기</button>
+        </section>}
         {listError ? <div className="panel"><p className="error" role="alert">{listError}</p>
           <button onClick={() => { setListError(''); setRecords(undefined); setReload(count => count + 1) }}>목록 다시 불러오기</button></div> :
           !records ? <p role="status">문제 세트를 불러오는 중…</p> :
@@ -143,7 +196,7 @@ function App() {
           }
         }} />
       </div>
-      {('id' in page && !record) && <p role={listError || records ? 'alert' : 'status'}>
+      {(problemPage && !record) && <p role={listError || records ? 'alert' : 'status'}>
         {listError || (records ? '문제 세트를 찾을 수 없습니다. 목록에서 다시 선택하세요.' : '문제 세트를 불러오는 중…')}
       </p>}
       {page.kind === 'detail' && record && <>
@@ -155,11 +208,36 @@ function App() {
           <button type="button" disabled={writing} onClick={() => navigate({ kind: 'simulation', id: record.id })}>
             경쟁자 시뮬레이션 확인
           </button>
+          <button type="button" className="primary" disabled={writing || !races || Boolean(raceError)}
+            onClick={() => navigate(activeRace ? { kind: 'race', id: activeRace.id } : { kind: 'race-setup', id: record.id })}>
+            {activeRace ? '진행 중 경쟁으로 돌아가기' : '경쟁 준비'}
+          </button>
           <QuestionTable questions={record.questions} />
         </section>
       </>}
       {page.kind === 'simulation' && record && <Simulation key={record.id} record={record} draft={drafts.get(record.id)}
         onChange={draft => setDrafts(previous => new Map(previous).set(record.id, draft))} />}
+      {page.kind === 'race-setup' && record && <RaceSetup key={record.id} record={record} disabled={writing}
+        onPrepare={expected => prepareRace(record.id, expected)} />}
+      {page.kind === 'history' && <>
+        <h1>경쟁 기록</h1>
+        {raceError ? <p role="alert" className="error">{raceError}</p> :
+          !races ? <p role="status">경쟁 기록을 불러오는 중…</p> :
+          !races.some(race => !isActive(race.status)) ? <p>완료하거나 중단한 경쟁이 없습니다.</p> :
+          <ul className="cards">{races.filter(race => !isActive(race.status)).map(race => <li className="panel card" key={race.id}>
+            <h2><button type="button" className="plain" disabled={writing}
+              onClick={() => navigate({ kind: 'race', id: race.id })}>{race.plan.problemSet.title}</button></h2>
+            <p>{raceLabels[race.status]} · {new Date(race.finishedAt!).toLocaleString('ko-KR')}</p>
+          </li>)}</ul>}
+      </>}
+      {page.kind === 'race' && !viewedRace && <p role={raceError || races ? 'alert' : 'status'}>
+        {raceError || (races ? '경쟁을 찾을 수 없습니다. 목록에서 다시 선택하세요.' : '경쟁을 불러오는 중…')}
+      </p>}
+      {mountedRace && <div hidden={viewedRace?.id !== mountedRace.id}>
+        <RaceView key={mountedRace.id} race={mountedRace} repository={repository} onChanged={onRaceChanged}
+          beginWrite={beginWrite} endWrite={endWrite} writing={writing} />
+      </div>}
+      {viewedRace && mountedRace?.id !== viewedRace.id && <RaceRecord race={viewedRace} />}
     </main>
   </>
 }

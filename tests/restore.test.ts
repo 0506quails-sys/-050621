@@ -1,4 +1,4 @@
-import { APP_VERSION } from '../src/domain/settings'
+import { APP_VERSION, BACKUP_VERSION, DATABASE_VERSION } from '../src/domain/settings'
 import { IDBFactory } from 'fake-indexeddb'
 import { expect, test, vi } from 'vitest'
 import type { BackupEnvelope } from '../src/domain/backup'
@@ -27,7 +27,7 @@ async function importStage1(repository: ReturnType<typeof createRepository>) {
 
 async function rawConnection(factory: IDBFactory) {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const open = factory.open(DB_NAME, 1)
+    const open = factory.open(DB_NAME, DATABASE_VERSION)
     open.onsuccess = () => resolve(open.result)
     open.onerror = () => reject(open.error)
   })
@@ -43,8 +43,8 @@ test('restores a real stage 1 file and preserves current-version backup data in 
   })
   const exported = await source.backup()
   expect(exported.appVersion).toBe(APP_VERSION)
-  expect(exported.backupFormatVersion).toBe(1)
-  expect(exported.data).toEqual(original.envelope.data)
+  expect(exported.backupFormatVersion).toBe(BACKUP_VERSION)
+  expect(exported.data).toEqual({ ...original.envelope.data, raceSessions: [] })
   const target = await testRepository()
   await target.restore(await target.preview(validateBackup(exported)), { ...keep, applySettings: true })
   expect((await target.backup()).data).toEqual(exported.data)
@@ -152,7 +152,7 @@ test.each(['AbortError', 'QuotaExceededError'])('preserves both stores after %s'
   expect((await repository.backup()).data).toEqual(before.data)
 })
 
-test('uses the existing v1 database with no upgrade or deletion', async () => {
+test('migrates the existing v1 database without replacing either original store', async () => {
   const factory = new IDBFactory()
   const legacy = await new Promise<IDBDatabase>((resolve, reject) => {
     const open = factory.open(DB_NAME, 1)
@@ -164,15 +164,15 @@ test('uses the existing v1 database with no upgrade or deletion', async () => {
     open.onerror = () => reject(open.error)
   })
   const change = vi.fn()
-  legacy.onversionchange = change
+  legacy.onversionchange = () => { change(); legacy.close() }
   const deletion = vi.spyOn(factory, 'deleteDatabase')
   const repository = await testRepository(factory)
   const baseline = await repository.backup()
-  expect(baseline.data).toEqual(original.envelope.data)
+  expect(baseline.data).toEqual({ ...original.envelope.data, raceSessions: [] })
   expect((await repository.preview(original)).identicalCount).toBe(1)
   const next = await repository.add(sample, 70)
   expect(await repository.list()).toEqual(expect.arrayContaining([sample, next]))
-  expect(change).not.toHaveBeenCalled()
+  expect(change).toHaveBeenCalledOnce()
   expect(deletion).not.toHaveBeenCalled()
   legacy.close()
 })

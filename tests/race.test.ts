@@ -1,0 +1,171 @@
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
+import { expect, test, vi } from 'vitest'
+import { clockSignal, elapsedSeconds, opponentProgress, parseWrong, scoreRace, transitionRace, type RaceSession } from '../src/domain/race'
+import type { ProblemSet } from '../src/domain/problems'
+import { SIMULATION_SETTINGS, type AppSettings } from '../src/domain/settings'
+import { simulateOpponent } from '../src/domain/simulation'
+import { createRepository } from '../src/storage/repository'
+import { RaceActiveError, RaceChangedError } from '../src/storage/races'
+import { validateBackup } from '../src/validation/backup'
+import { validRace } from '../src/validation/race'
+import fixture from './fixtures/stage1-algebra-backup.json'
+
+const input = fixture.data.problemSets[0] as ProblemSet
+const settings = fixture.data.appSettings[0] as AppSettings
+const origin = 1_800_000_000_000
+const keep = { replaceIds: new Set<string>(), applySettings: false }
+const expected = 30
+
+function prepared(): RaceSession {
+  return {
+    id: 'test-race', recordVersion: 1, revision: 0, status: 'prepared', activeKey: 1, plan: simulateOpponent(input, expected, 42),
+    settingsSnapshot: settings, preparedAt: origin, draft: '', scoreVersion: 1, clock: { observedAt: origin, events: [] },
+  }
+}
+
+test('progress changes at exact boundaries, including a stall, and clamps finished count', () => {
+  const config = structuredClone(SIMULATION_SETTINGS)
+  config.stall.probability = 1
+  const plan = simulateOpponent(input, expected, 5, config)
+  const [first] = plan.questions
+  expect(opponentProgress(plan, -10)).toEqual({ completed: 0, status: '풀이 중' })
+  expect(opponentProgress(plan, first.actions[0].endSeconds)).toEqual({ completed: 0, status: '막힘' })
+  expect(opponentProgress(plan, first.completedAtSeconds)).toEqual({ completed: 1, status: '풀이 중' })
+  expect(opponentProgress(plan, plan.totalSeconds)).toEqual({ completed: 3, status: '완료' })
+})
+
+test('finishing first freezes elapsed before grading and waits for the actual opponent', () => {
+  const ready = prepared()
+  const start = origin + 8000
+  const running = transitionRace(ready, { type: 'start' }, start)
+  const grading = transitionRace(running, { type: 'complete' }, start + 750)
+  expect(grading.userElapsedSeconds).toBe(0.75)
+  expect(transitionRace(grading, { type: 'complete' }, start + 900)).toBe(grading)
+  const waiting = transitionRace(grading, { type: 'grade', text: '3-1', allCorrect: false }, start + 1000)
+  expect(waiting).toMatchObject({ status: 'waiting', wrong: ['3-1'] })
+  expect(waiting.result).toBeUndefined()
+  const opponentEnd = Math.ceil(start + waiting.plan.totalSeconds * 1000)
+  const finished = transitionRace(waiting, { type: 'observe' }, opponentEnd)
+  expect(finished).toMatchObject({ status: 'completed', result: { user: { seconds: 0.75, wrong: 1 } } })
+  expect(validRace(finished)).toBe(true)
+  expect(transitionRace(finished, { type: 'grade', text: '1', allCorrect: false }, opponentEnd + 1000)).toBe(finished)
+})
+
+test('opponent first does not stop the user, and scores zero misses, all misses, ties and negative totals', () => {
+  const running = transitionRace(prepared(), { type: 'start' }, origin)
+  const later = origin + 90000
+  expect(transitionRace(running, { type: 'observe' }, later).status).toBe('running')
+  const grading = transitionRace(running, { type: 'complete' }, later)
+  expect(() => transitionRace(grading, { type: 'grade', text: '', allCorrect: false }, later)).toThrow('전부 정답')
+  expect(transitionRace(grading, { type: 'grade', text: '', allCorrect: true }, later + 500).result?.user)
+    .toMatchObject({ seconds: 90, wrong: 0, total: -50 })
+  const allWrong = transitionRace(grading, { type: 'grade', text: '1, 01, 3-1', allCorrect: false }, later + 500)
+  expect(allWrong.result?.user).toMatchObject({ wrong: 3, wrongRate: 1, total: -100, timeDeduction: 150, accuracyDeduction: 50 })
+  expect(scoreRace(running.plan.totalSeconds, running.plan.wrongCount, running.plan).outcome).toBe('tie')
+  expect(scoreRace(running.plan.totalSeconds + expected * 1e-9 / 100, running.plan.wrongCount, running.plan).outcome).toBe('tie')
+  expect(() => parseWrong('3-1, 3-1', running.plan)).toThrow('중복')
+  expect(() => parseWrong('3', running.plan)).toThrow('없는')
+})
+
+test('clock changes remain flagged without correcting elapsed time', () => {
+  const running = transitionRace(prepared(), { type: 'start' }, origin + 1000)
+  const backwards = transitionRace(running, { type: 'complete' }, origin)
+  expect(backwards).toMatchObject({ status: 'running', clock: { events: [{ at: origin, kind: 'backward' }] } })
+  expect(backwards.userElapsedSeconds).toBeUndefined()
+  expect(elapsedSeconds(running.startedAt!, origin)).toBe(-1)
+  expect(clockSignal({ wall: origin, monotonic: 0 }, { wall: origin + 15_000, monotonic: 500 })).toBe('mismatch')
+  expect(clockSignal({ wall: origin, monotonic: 0 }, { wall: origin + 60_000, monotonic: 60_000 })).toBeUndefined()
+  const cancelled = transitionRace(backwards, { type: 'cancel' }, origin, 'backward')
+  expect(cancelled.result).toBeUndefined()
+  expect(validRace(cancelled)).toBe(true)
+})
+
+async function create(now: () => number, factory = new IDBFactory()) {
+  const repo = createRepository(factory, now)
+  const problem = await repo.add(input, expected)
+  return { repo, problem, factory }
+}
+
+test('checks active count and revision across tabs, resumes exact plan after inactivity, persists draft and result', async () => {
+  let now = origin
+  const { repo, problem, factory } = await create(() => now)
+  const other = createRepository(factory, () => now)
+  const starts = await Promise.allSettled([repo.prepareRace(problem.id, expected), other.prepareRace(problem.id, expected)])
+  expect(starts.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+  expect(starts.find(result => result.status === 'rejected')).toMatchObject({ reason: expect.any(RaceActiveError) })
+  const [ready] = await repo.races()
+  now += 10_000
+  const run = await repo.updateRace(ready.id, ready.revision, { type: 'start' })
+  await expect(other.updateRace(ready.id, ready.revision, { type: 'start' })).rejects.toBeInstanceOf(RaceChangedError)
+  expect(await other.updateRace(run.id, run.revision, { type: 'start' })).toEqual(run)
+  now += 7200_000
+  const restored = (await createRepository(factory, () => now).race(ready.id))!
+  expect(restored.plan).toEqual(run.plan)
+  expect(restored.startedAt).toBe(run.startedAt)
+  expect(opponentProgress(restored.plan, elapsedSeconds(restored.startedAt!, now)).status).toBe('완료')
+  const grading = await other.updateRace(run.id, run.revision, { type: 'complete' }, now)
+  await expect(repo.updateRace(run.id, run.revision, { type: 'complete' }, now + 5000)).rejects.toBeInstanceOf(RaceChangedError)
+  const draft = await other.updateRace(grading.id, grading.revision, { type: 'draft', text: '3-1' })
+  expect((await createRepository(factory).race(draft.id))?.draft).toBe('3-1')
+  const completed = await other.updateRace(draft.id, draft.revision, { type: 'grade', text: draft.draft, allCorrect: false }, now + 5000)
+  await expect(repo.updateRace(draft.id, draft.revision, { type: 'grade', text: '', allCorrect: true })).rejects.toBeInstanceOf(RaceChangedError)
+  expect(completed.result?.user.seconds).toBe(7200)
+  expect(await repo.races()).toEqual([completed])
+})
+
+test('quota and aborted writes roll back preparation, start and final result', async () => {
+  const { repo, problem } = await create(() => origin)
+  const add = IDBObjectStore.prototype.add
+  const broken = vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (this: IDBObjectStore, ...args) {
+    const request = add.apply(this, args)
+    if (this.name === 'raceSessions') request.addEventListener('success', () => this.transaction.abort())
+    return request
+  })
+  try { await expect(repo.prepareRace(problem.id, expected)).rejects.toMatchObject({ name: 'AbortError' }) }
+  finally { broken.mockRestore() }
+  expect(await repo.races()).toEqual([])
+  const ready = await repo.prepareRace(problem.id, expected)
+  let fault = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('', 'QuotaExceededError') })
+  try { await expect(repo.updateRace(ready.id, ready.revision, { type: 'start' })).rejects.toMatchObject({ name: 'QuotaExceededError' }) }
+  finally { fault.mockRestore() }
+  expect(await repo.race(ready.id)).toEqual(ready)
+  const running = await repo.updateRace(ready.id, ready.revision, { type: 'start' })
+  const grading = await repo.updateRace(running.id, running.revision, { type: 'complete' }, origin + 60_000)
+  fault = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('', 'QuotaExceededError') })
+  try {
+    await expect(repo.updateRace(grading.id, grading.revision, { type: 'grade', text: '', allCorrect: true },
+      origin + 60_001)).rejects.toMatchObject({ name: 'QuotaExceededError' })
+  } finally { fault.mockRestore() }
+  expect(await repo.race(grading.id)).toEqual(grading)
+})
+
+test('backs up active drafts and completed results, retains records on legacy restore, and rejects active conflicts', async () => {
+  const { repo, problem } = await create(() => origin)
+  const ready = await repo.prepareRace(problem.id, expected)
+  const running = await repo.updateRace(ready.id, 0, { type: 'start' })
+  const grading = await repo.updateRace(running.id, running.revision, { type: 'complete' }, origin + 60_000)
+  const archived = await repo.updateRace(grading.id, grading.revision, { type: 'grade', text: '', allCorrect: true }, origin + 60_001)
+  const second = await repo.prepareRace(problem.id, expected)
+  const open = await repo.updateRace(second.id, 0, { type: 'start' })
+  const grade = await repo.updateRace(open.id, open.revision, { type: 'complete' }, origin + 100)
+  const draft = await repo.updateRace(grade.id, grade.revision, { type: 'draft', text: '3-1' }, origin + 101)
+  const envelope = JSON.parse(JSON.stringify(await repo.backup()))
+  const other = createRepository(new IDBFactory())
+  await other.restore(await other.preview(validateBackup(envelope)), { ...keep, applySettings: true })
+  expect((await other.backup()).data).toEqual(envelope.data)
+  expect(await other.race(draft.id)).toEqual(draft)
+  expect(await other.race(archived.id)).toEqual(archived)
+  await other.restore(await other.preview(validateBackup(fixture)), keep)
+  expect(await other.race(draft.id)).toEqual(draft)
+  const versioned = structuredClone(envelope)
+  versioned.data.raceSessions[0].recordVersion = 5
+  expect(() => validateBackup(versioned)).toThrow('지원하지 않는 경쟁 기록 버전')
+  const activeConflict = structuredClone(envelope)
+  activeConflict.data.raceSessions.find((item: RaceSession) => item.id === draft.id).draft = '1'
+  await expect(other.restore(await other.preview(validateBackup(activeConflict)), { ...keep,
+    replaceRaceIds: new Set([draft.id]) })).rejects.toThrow('덮어쓸 수 없습니다')
+  const third = await create(() => origin)
+  await third.repo.prepareRace(third.problem.id, expected)
+  await expect(third.repo.restore(await third.repo.preview(validateBackup(envelope)), keep)).rejects.toThrow('둘 이상')
+  expect(await third.repo.races()).toHaveLength(1)
+})

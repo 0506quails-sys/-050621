@@ -1,3 +1,4 @@
+import { isActive } from '../domain/race'
 import { useRef, useState, type ChangeEvent } from 'react'
 import { sameStoredValue, type RestorePlan, type RestoreResult } from '../domain/backup'
 import { storageMessage, type RestoreRepository } from '../storage/repository'
@@ -21,6 +22,7 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
   const [filename, setFilename] = useState('')
   const [plan, setPlan] = useState<RestorePlan>()
   const [conflictPage, setConflictPage] = useState(0)
+  const [replaceRaceIds, setReplaceRaceIds] = useState(new Set<string>())
   const [replaceIds, setReplaceIds] = useState(new Set<string>())
   const [applySettings, setApplySettings] = useState(false)
   const [error, setError] = useState('')
@@ -32,6 +34,7 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
   function resetChoices() {
     setConflictPage(0)
     setReplaceIds(new Set())
+    setReplaceRaceIds(new Set())
     setApplySettings(false)
   }
 
@@ -79,7 +82,7 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
     setError('')
     setPhase('restoring')
     try {
-      const outcome = await repository.restore(plan, { replaceIds, applySettings })
+      const outcome = await repository.restore(plan, { replaceIds, replaceRaceIds, applySettings })
       if (outcome.kind === 'stale') {
         setPlan(outcome.plan)
         resetChoices()
@@ -92,7 +95,7 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
       setPhase('completed')
       onRestored()
     } catch (cause) {
-      setError(cause instanceof BackupValidationError ? cause.message : storageMessage(cause))
+      setError(cause instanceof Error && !(cause instanceof DOMException) ? cause.message : storageMessage(cause))
       setPhase('failed')
     } finally {
       running.current = false
@@ -154,6 +157,24 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
         <button type="button" disabled={busy || confirming || lastConflict === plan.conflicts.length}
           onClick={() => setConflictPage(page => page + 1)}>다음 충돌</button>
       </div>}
+      {Boolean(plan.backup.envelope.data.raceSessions?.length) && <>
+        <h3>경쟁 기록</h3>
+        <p>추가 {plan.raceAdditions.length}개 · 동일 {plan.raceIdenticalCount}개 · 충돌 {plan.raceConflicts.length}개</p>
+        {plan.raceConflicts.map(({ current, incoming }) => <div key={current.id} className="restore-conflict">
+          <p>{current.plan.problemSet.title} · {new Date(current.preparedAt).toLocaleString('ko-KR')}</p>
+          {isActive(current.status) || isActive(incoming.status)
+            ? <p className="muted">진행 중 경쟁 충돌은 현재 내용을 유지합니다.</p>
+            : <label className="restore-check">
+              <input type="checkbox" checked={replaceRaceIds.has(current.id)} disabled={busy || confirming}
+                onChange={event => {
+                  const next = new Set(replaceRaceIds)
+                  if (event.target.checked) next.add(current.id)
+                  else next.delete(current.id)
+                  setReplaceRaceIds(next)
+                }} />이 경쟁 기록을 백업 내용으로 바꾸기
+            </label>}
+        </div>)}
+      </>}
       <label className="restore-check">
         <input type="checkbox" checked={applySettings} disabled={busy || confirming}
           onChange={event => setApplySettings(event.target.checked)} />
@@ -161,7 +182,7 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
       </label>
       <p>{applySettings && changeSettings ? '백업 설정으로 변경 예정' :
         applySettings ? '백업 설정과 현재 설정이 동일합니다.' : '현재 설정 유지'}</p>
-      {(replaceIds.size > 0 || (applySettings && changeSettings)) &&
+      {(replaceIds.size > 0 || replaceRaceIds.size > 0 || (applySettings && changeSettings)) &&
         <p className="warning">현재 내용이 바뀝니다. 적용하기 전에 위에서 현재 데이터를 백업하는 것을 권장합니다.</p>}
       {confirming ? <div className="restore-confirm">
         <h3>선택한 내용으로 복원할까요?</h3>
@@ -181,6 +202,8 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
     {result && <section className="panel" aria-labelledby="restored-title">
       <h2 id="restored-title">복원 완료</h2>
       <p role="status">추가 {result.added}개 · 바꾼 항목 {result.replaced}개 · 동일하여 건너뜀 {result.identical}개 · 현재 내용 유지 {result.kept}개</p>
+      {Object.values(result.races).some(count => count > 0) &&
+        <p>경쟁 기록 · 추가 {result.races.added}개 · 바꾼 항목 {result.races.replaced}개 · 동일 {result.races.identical}개 · 유지 {result.races.kept}개</p>}
       <p>{result.settingsChanged ? '백업의 설정을 적용했습니다.' : '현재 설정을 유지했습니다.'}</p>
       <p>완료 시각 <time dateTime={result.completedAt}>{localTime(result.completedAt)}</time></p>
     </section>}

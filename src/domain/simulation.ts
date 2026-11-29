@@ -41,7 +41,7 @@ function inRange(value: number, min: number, max: number) {
   return Number.isFinite(value) && value >= min && value <= max
 }
 
-function validateSettings(settings: SimulationSettings) {
+export function validateSimulationSettings(settings: SimulationSettings) {
   const invalid = () => new Error('시뮬레이션 설정의 값과 범위를 확인하세요.')
   if (settings?.version !== SIMULATION_SETTINGS.version) throw invalid()
   for (const level of DIFFICULTIES) {
@@ -83,7 +83,7 @@ export function simulateOpponent(problemSet: ProblemSet, expected: number, seed:
       problemSet.questions.length === 0 || problemSet.questions.some(question => !DIFFICULTIES.includes(question.difficulty))) {
     throw new Error('문항의 난이도와 양수인 전체 예상 시간을 확인하세요.')
   }
-  const conditionWeight = validateSettings(settings)
+  const conditionWeight = validateSimulationSettings(settings)
   const next = seededRandom(seed)
   let remaining = next() * conditionWeight
   const condition = settings.conditions.find(item => (remaining -= item.probability) < 0) ??

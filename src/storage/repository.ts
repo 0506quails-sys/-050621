@@ -1,4 +1,8 @@
-import { planRestore, sameStoredValue, type BackupData, type BackupEnvelope, type RestoreChoices,
+import { isActive } from '../domain/race'
+import { validRace } from '../validation/race'
+import { createRaceStore, raceRepository, RACES, type RaceRepository } from './races'
+import { afterRead, complete } from './transaction'
+import { planRestore, sameRestoreSnapshot, sameStoredValue, type BackupData, type BackupEnvelope, type RestoreChoices,
   type RestoreOutcome, type RestorePlan, type ValidatedBackup } from '../domain/backup'
 import type { ProblemInput, ProblemSet } from '../domain/problems'
 import { APP_IDENTIFIER, APP_VERSION, BACKUP_VERSION, DATABASE_VERSION, INITIAL_SETTINGS,
@@ -35,40 +39,24 @@ export function storageMessage(error: unknown) {
   }
 }
 
-function complete(transaction: IDBTransaction) {
-  return new Promise<void>((resolve, reject) => {
-    transaction.oncomplete = () => resolve()
-    transaction.onabort = () => reject(transaction.error ?? new DOMException('Transaction aborted', 'AbortError'))
-  })
-}
-
-const BACKUP_STORES = [PROBLEMS, SETTINGS]
+const BACKUP_STORES = [PROBLEMS, SETTINGS, RACES]
 
 async function withBackupData<T>(db: IDBDatabase, mode: IDBTransactionMode,
   useData: (data: BackupData, transaction: IDBTransaction) => T): Promise<T> {
   const transaction = db.transaction(BACKUP_STORES, mode)
-  const done = complete(transaction)
   const problems = transaction.objectStore(PROBLEMS).getAll()
   const settings = transaction.objectStore(SETTINGS).getAll()
-  const result = new Promise<T>((resolve, reject) => {
-    // This request is queued last. Schedule all writes synchronously while its
-    // success callback keeps the same transaction active, including on Safari.
-    settings.onsuccess = () => {
-      try {
-        const problemSets: unknown[] = problems.result
-        const appSettings: unknown[] = settings.result
-        if (!problemSets.every(validProblem) || appSettings.length !== 1 || !appSettings.every(validSettings)) {
-          throw new DOMException('Invalid stored records', 'DataValidationError')
-        }
-        resolve(useData({ problemSets, appSettings }, transaction))
-      } catch (error) {
-        reject(error)
-        transaction.abort()
-      }
+  const races = transaction.objectStore(RACES).getAll()
+  return afterRead(transaction, races, () => {
+    const problemSets: unknown[] = problems.result
+    const appSettings: unknown[] = settings.result
+    const raceSessions: unknown[] = races.result
+    if (!problemSets.every(validProblem) || appSettings.length !== 1 || !appSettings.every(validSettings) ||
+        !raceSessions.every(validRace) || raceSessions.filter(race => isActive(race.status)).length > 1) {
+      throw new DOMException('Invalid stored records', 'DataValidationError')
     }
+    return useData({ problemSets, appSettings, raceSessions }, transaction)
   })
-  const [value] = await Promise.all([result, done])
-  return value
 }
 
 function migrate(db: IDBDatabase, oldVersion: number) {
@@ -79,6 +67,7 @@ function migrate(db: IDBDatabase, oldVersion: number) {
       initialSettings: INITIAL_SETTINGS, updatedAt: new Date().toISOString(),
     } satisfies AppSettings)
   }
+  if (oldVersion < 2) createRaceStore(db)
 }
 
 // A persisted UUID uses Web Crypto even on an HTTP origin with getRandomValues only.
@@ -92,7 +81,7 @@ function createId() {
     hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
-export function createRepository(factory?: IDBFactory): Repository & RestoreRepository {
+export function createRepository(factory?: IDBFactory, now = Date.now): Repository & RestoreRepository & RaceRepository {
   let connection: Promise<IDBDatabase> | undefined
 
   function open() {
@@ -141,6 +130,7 @@ export function createRepository(factory?: IDBFactory): Repository & RestoreRepo
   }
 
   return {
+    ...raceRepository(open, createId, now),
     async list() {
       const db = await open()
       const transaction = db.transaction(PROBLEMS, 'readonly')
@@ -165,7 +155,7 @@ export function createRepository(factory?: IDBFactory): Repository & RestoreRepo
       return withBackupData(await open(), 'readonly', data => ({
         appIdentifier: APP_IDENTIFIER, appVersion: APP_VERSION, backupFormatVersion: BACKUP_VERSION,
         databaseSchemaVersion: DATABASE_VERSION, exportedAt: new Date().toISOString(),
-        scope: { stores: [...BACKUP_STORES], problemSetCount: data.problemSets.length, appSettingsCount: data.appSettings.length },
+        scope: { stores: [...BACKUP_STORES], problemSetCount: data.problemSets.length, appSettingsCount: data.appSettings.length, raceSessionCount: data.raceSessions!.length },
         data,
       }))
     },
@@ -176,12 +166,23 @@ export function createRepository(factory?: IDBFactory): Repository & RestoreRepo
       // Detach from caller-owned data before the async transaction starts.
       const backup = validateBackup(structuredClone(plan.backup.envelope))
       const replaceIds = new Set(choices.replaceIds)
+      const replaceRaceIds = new Set(choices.replaceRaceIds)
       const { applySettings } = choices
       const expected = structuredClone(plan.snapshot)
       const outcome = await withBackupData<RestoreOutcome>(await open(), 'readwrite', (data, transaction) => {
         const current = planRestore(backup, data)
-        if (!sameStoredValue(data, expected)) return { kind: 'stale', plan: current }
+        if (!sameRestoreSnapshot(data, expected)) return { kind: 'stale', plan: current }
         const replacements = current.conflicts.filter(item => replaceIds.has(item.incoming.id))
+        const raceReplacements = current.raceConflicts.filter(item => replaceRaceIds.has(item.incoming.id))
+        if (raceReplacements.some(item => isActive(item.current.status) || isActive(item.incoming.status))) {
+          throw new Error('진행 중 경쟁은 덮어쓸 수 없습니다. 해당 항목은 현재 내용을 유지하세요.')
+        }
+        if ([...(data.raceSessions ?? []), ...current.raceAdditions].filter(race => isActive(race.status)).length > 1) {
+          throw new Error('활성 경쟁이 둘 이상 생기는 백업입니다. 기존 경쟁을 마친 뒤 다시 시도하세요.')
+        }
+        const races = transaction.objectStore(RACES)
+        for (const race of current.raceAdditions) races.add(race)
+        for (const { incoming } of raceReplacements) races.put(incoming)
         const problems = transaction.objectStore(PROBLEMS)
         for (const record of current.additions) problems.add(record)
         for (const { incoming } of replacements) problems.put(incoming)
@@ -192,6 +193,8 @@ export function createRepository(factory?: IDBFactory): Repository & RestoreRepo
           added: current.additions.length, replaced: replacements.length,
           identical: current.identicalCount, kept: current.conflicts.length - replacements.length,
           settingsChanged, completedAt: '',
+          races: { added: current.raceAdditions.length, replaced: raceReplacements.length,
+            identical: current.raceIdenticalCount, kept: current.raceConflicts.length - raceReplacements.length },
         } }
       })
       if (outcome.kind === 'complete') outcome.result.completedAt = new Date().toISOString()

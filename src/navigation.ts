@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 
-export type Route = { kind: 'home' | 'register' | 'restore' } | { kind: 'detail' | 'simulation'; id: string }
+export type Route = { kind: 'home' | 'register' | 'restore' | 'history' } | { kind: 'detail' | 'simulation' | 'race-setup' | 'race'; id: string }
 const home: Route = { kind: 'home' }
 
 function readRoute(): Route {
   const hash = window.location.hash
   if (hash === '#/register') return { kind: 'register' }
   if (hash === '#/restore') return { kind: 'restore' }
-  const match = /^#\/(detail|simulation)\/([^/]+)$/.exec(hash)
+  if (hash === '#/history') return { kind: 'history' }
+  const match = /^#\/(detail|simulation|race-setup|race)\/([^/]+)$/.exec(hash)
   if (match) {
     try {
-      return { kind: match[1] === 'detail' ? 'detail' : 'simulation', id: decodeURIComponent(match[2]) }
+      return { kind: match[1] as 'detail' | 'simulation' | 'race-setup' | 'race', id: decodeURIComponent(match[2]) }
     } catch {
       return home
     }

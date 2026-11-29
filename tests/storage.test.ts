@@ -1,6 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { expect, test, vi } from 'vitest'
-import { DATABASE_VERSION } from '../src/domain/settings'
+import { BACKUP_VERSION, DATABASE_VERSION } from '../src/domain/settings'
 import { sampleJson } from '../src/features/sample'
 import { createRepository, DB_NAME, storageMessage } from '../src/storage/repository'
 import { parseInput } from '../src/validation/input'
@@ -41,7 +41,7 @@ test('reopening retains IDs, UTC dates, estimates and both same-title sets in ba
   const reopened = createRepository(factory)
   expect(await reopened.list()).toEqual(expect.arrayContaining([first, second]))
   const payload = JSON.parse(JSON.stringify(await reopened.backup()))
-  expect(payload).toMatchObject({ appIdentifier: 'study-pace', backupFormatVersion: 1, databaseSchemaVersion: 1,
+  expect(payload).toMatchObject({ appIdentifier: 'study-pace', backupFormatVersion: BACKUP_VERSION, databaseSchemaVersion: DATABASE_VERSION,
     scope: { problemSetCount: 2, appSettingsCount: 1 } })
   expect(payload.data.problemSets).toEqual(expect.arrayContaining([first, second]))
   expect(payload.data.appSettings).toHaveLength(1)

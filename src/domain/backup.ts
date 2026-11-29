@@ -1,9 +1,11 @@
 import type { ProblemSet } from './problems'
+import type { RaceSession } from './race'
 import type { AppSettings } from './settings'
 
 export interface BackupData {
   problemSets: ProblemSet[]
   appSettings: AppSettings[]
+  raceSessions?: RaceSession[]
 }
 
 export interface BackupEnvelope {
@@ -12,7 +14,7 @@ export interface BackupEnvelope {
   databaseSchemaVersion: number
   appVersion: string
   exportedAt: string
-  scope: { stores: string[]; problemSetCount: number; appSettingsCount: number }
+  scope: { stores: string[]; problemSetCount: number; appSettingsCount: number; raceSessionCount?: number }
   data: BackupData
 }
 
@@ -25,11 +27,15 @@ export interface RestorePlan {
   snapshot: BackupData
   additions: ProblemSet[]
   identicalCount: number
+  raceAdditions: RaceSession[]
+  raceIdenticalCount: number
+  raceConflicts: { current: RaceSession; incoming: RaceSession }[]
   conflicts: { current: ProblemSet; incoming: ProblemSet }[]
 }
 
 export interface RestoreChoices {
   replaceIds: ReadonlySet<string>
+  replaceRaceIds?: ReadonlySet<string>
   applySettings: boolean
 }
 
@@ -39,6 +45,7 @@ export interface RestoreResult {
   identical: number
   kept: number
   settingsChanged: boolean
+  races: { added: number; replaced: number; identical: number; kept: number }
   completedAt: string
 }
 
@@ -63,12 +70,29 @@ export function sameStoredValue(a: unknown, b: unknown): boolean {
 
 export function planRestore(backup: ValidatedBackup, snapshot: BackupData): RestorePlan {
   const byId = new Map(snapshot.problemSets.map(record => [record.id, record]))
-  const plan: RestorePlan = { backup, snapshot, additions: [], identicalCount: 0, conflicts: [] }
+  const plan: RestorePlan = { backup, snapshot, additions: [], identicalCount: 0, conflicts: [], raceAdditions: [], raceIdenticalCount: 0, raceConflicts: [] }
   for (const incoming of backup.envelope.data.problemSets) {
     const current = byId.get(incoming.id)
     if (!current) plan.additions.push(incoming)
     else if (sameStoredValue(current, incoming)) plan.identicalCount++
     else plan.conflicts.push({ current, incoming })
   }
+  const races = new Map(snapshot.raceSessions?.map(record => [record.id, record]))
+  for (const incoming of backup.envelope.data.raceSessions ?? []) {
+    const current = races.get(incoming.id)
+    if (!current) plan.raceAdditions.push(incoming)
+    else if (sameStoredValue(current, incoming)) plan.raceIdenticalCount++
+    else plan.raceConflicts.push({ current, incoming })
+  }
   return plan
+}
+
+// A wall-clock checkpoint alone does not invalidate restore choices.
+export function sameRestoreSnapshot(a: BackupData, b: BackupData) {
+  const meaningful = (data: BackupData) => ({
+    problemSets: data.problemSets,
+    appSettings: data.appSettings,
+    raceSessions: data.raceSessions?.map(({ revision, clock, ...race }) => ({ ...race, clockEvents: clock.events })),
+  })
+  return sameStoredValue(meaningful(a), meaningful(b))
 }
