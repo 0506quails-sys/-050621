@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "title": "대수 연습 1",
+  "subject": "수학",
+  "questions": [
+    { "number": "1", "difficulty": "하", "concepts": ["지수법칙"], "estimatedSeconds": 60 },
+    { "number": "01", "difficulty": "중", "concepts": ["로그의 성질"] },
+    { "number": "3-1", "difficulty": "상", "concepts": ["지수함수", "방정식"], "estimatedSeconds": 240 }
+  ]
+}

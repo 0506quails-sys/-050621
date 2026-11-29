@@ -1,0 +1,37 @@
+import app from '../../package.json'
+
+export const APP_IDENTIFIER = 'study-pace'
+export const APP_VERSION = app.version
+export const DATABASE_VERSION = 1
+export const INPUT_VERSION = 1
+export const BACKUP_VERSION = 1
+export const PROBLEM_RECORD_VERSION = 1
+export const SETTINGS_RECORD_VERSION = 1
+export const SETTINGS_ID = 'default'
+
+export const DIFFICULTIES = ['하', '중', '상'] as const
+export type Difficulty = typeof DIFFICULTIES[number]
+
+export const INITIAL_SETTINGS = {
+  version: 1,
+  difficulty: {
+    하: { timeWeight: 1, correctProbability: 0.95, variation: 0.20 },
+    중: { timeWeight: 2, correctProbability: 0.80, variation: 0.30 },
+    상: { timeWeight: 4, correctProbability: 0.50, variation: 0.40 },
+  },
+  conditions: [
+    { name: '매우 좋음', probability: 0.05, timeMultiplier: 0.90, accuracyOffset: 0.05 },
+    { name: '좋음', probability: 0.20, timeMultiplier: 0.95, accuracyOffset: 0.03 },
+    { name: '보통', probability: 0.50, timeMultiplier: 1.00, accuracyOffset: 0 },
+    { name: '나쁨', probability: 0.20, timeMultiplier: 1.05, accuracyOffset: -0.03 },
+    { name: '매우 나쁨', probability: 0.05, timeMultiplier: 1.10, accuracyOffset: -0.05 },
+  ],
+  personalizationPriorSize: 20,
+}
+
+export interface AppSettings {
+  id: typeof SETTINGS_ID
+  recordVersion: number
+  initialSettings: typeof INITIAL_SETTINGS
+  updatedAt: string
+}

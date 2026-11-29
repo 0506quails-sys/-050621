@@ -1,0 +1,66 @@
+:root {
+  font-family: system-ui, -apple-system, 'Malgun Gothic', sans-serif;
+  color: #18273a;
+  background: #f2f5f9;
+  line-height: 1.55;
+  color-scheme: light;
+  --blue: #2447ae;
+  --line: #cbd5e4;
+  --muted: #4c5d72;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.masthead { background: #172744; color: white; }
+.brand { max-width: 1056px; margin: auto; padding: 16px 24px; font-size: 1.16rem; font-weight: 750; }
+.brand span { color: #aabefa; margin-right: .25rem; }
+main { max-width: 1056px; margin: auto; padding: 30px 24px 52px; overflow-wrap: anywhere; }
+main:focus { outline: none; }
+h1 { font-size: clamp(1.7rem, 4vw, 2.35rem); line-height: 1.2; margin: .4em 0 .32em; letter-spacing: -.04em; }
+h2 { font-size: 1.22rem; margin: 0 0 .65em; }
+h3 { font-size: 1rem; margin: 1rem 0; }
+p { margin: .4em 0 .9em; }
+.intro, .muted, .empty p { color: var(--muted); }
+.heading { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }
+.heading p { margin-bottom: 0; }
+.actions, .counts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.panel { background: white; border: 1px solid var(--line); border-radius: 14px; padding: clamp(14px, 3vw, 26px); margin: 16px 0; min-width: 0; }
+.empty { text-align: center; padding-block: 60px; }
+.empty-icon { display: grid; place-items: center; margin: 0 auto 14px; width: 50px; height: 50px; border-radius: 14px; background: #e8efff; color: var(--blue); font-size: 1.5rem; }
+button, .file-button, input, textarea { font: inherit; }
+button, .file-button {
+  min-height: 44px; border: 1px solid var(--line); background: white; color: #21344f;
+  padding: 8px 14px; border-radius: 8px; font-weight: 700; cursor: pointer;
+}
+button.primary { background: var(--blue); color: white; border-color: var(--blue); }
+button:disabled, .file-button:has(input:disabled) { cursor: default; opacity: .55; }
+button.plain { background: transparent; color: var(--blue); border: none; padding: 6px 0; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
+button:not(:disabled):hover, .file-button:hover { text-decoration: underline; }
+:focus-visible, .file-button:focus-within { outline: 3px solid #546ed3; outline-offset: 3px; }
+.file-button { position: relative; display: inline-flex; align-items: center; }
+.file-button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.field-label, .time-fields label { display: block; font-weight: 700; margin: 12px 0 6px; }
+textarea, .time-fields input { border: 1px solid #879ab6; border-radius: 8px; background: #f9fbfd; color: inherit; padding: 10px; width: 100%; }
+textarea { resize: vertical; margin-bottom: 10px; font-family: ui-monospace, monospace; }
+.time-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 126px)); gap: 12px; margin-bottom: 14px; }
+.time-fields input { display: block; margin-top: 4px; min-height: 44px; }
+summary { min-height: 44px; padding-block: 10px; cursor: pointer; color: var(--blue); }
+details { margin-top: 10px; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; padding: 14px; background: #f2f5f9; border-radius: 8px; }
+.cards { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 310px),1fr)); gap: 14px; }
+.card, .card h2, .card .subject { margin: 0; }
+.subject { color: #475b7c; font-weight: 700; }
+.chip { display: inline-block; border-radius: 6px; padding: 2px 8px; white-space: nowrap; font-size: .9rem; }
+.level-하 { background: #e1f5ec; color: #15533d; }
+.level-중 { background: #fff0d2; color: #684607; }
+.level-상 { background: #efeafa; color: #552e86; }
+.expected { margin: 12px 0 2px; }
+table { width: 100%; border-collapse: collapse; text-align: left; margin-top: 12px; table-layout: fixed; }
+thead { background: #f2f5f9; }
+th, td { border-bottom: 1px solid var(--line); padding: 9px 6px; vertical-align: top; }
+th:nth-child(3) { width: 47%; }
+.error { color: #a12532; }
+.warning { color: #714808; }
+.success { color: #145a41; }
+.callout { padding: 10px 14px; border-radius: 8px; background: white; }
+.sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+@media (max-width: 480px) { main, .brand { padding-inline: 14px; } th:nth-child(3) { width: 37%; } }
