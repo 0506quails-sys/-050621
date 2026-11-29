@@ -1,8 +1,8 @@
+import { sameStoredValue } from '../domain/backup'
+import { CANDIDATES } from './candidates'
 import { RACE_VERSION, SCORE_VERSION, transitionRace, type ClockSignal, type RaceAction, type RaceSession } from '../domain/race'
-import { SIMULATION_SETTINGS, SETTINGS_ID } from '../domain/settings'
-import { simulateOpponent } from '../domain/simulation'
-import { validRace } from '../validation/race'
-import { validProblem, validSettings } from '../validation/records'
+import { validCandidate, validRace } from '../validation/race'
+import { validProblem } from '../validation/records'
 import { afterRead } from './transaction'
 
 export const RACES = 'raceSessions'
@@ -19,7 +19,7 @@ export class RaceActiveError extends Error {
 export interface RaceRepository {
   races(): Promise<RaceSession[]>
   race(id: string): Promise<RaceSession | undefined>
-  prepareRace(problemId: string, expected: number): Promise<RaceSession>
+  prepareRace(candidateId: string, problemId: string, expected: number): Promise<RaceSession>
   updateRace(id: string, revision: number, action: RaceAction, at?: number, signal?: ClockSignal): Promise<RaceSession>
 }
 
@@ -44,26 +44,24 @@ export function raceRepository(open: () => Promise<IDBDatabase>, createId: () =>
       const request = transaction.objectStore(RACES).get(id)
       return afterRead(transaction, request, () => request.result === undefined ? undefined : readRace(request.result))
     },
-    async prepareRace(problemId, expected) {
+    async prepareRace(candidateId, problemId, expected) {
       if (!Number.isSafeInteger(expected) || expected <= 0) throw new Error('전체 예상 시간을 확인하세요.')
-      const transaction = (await open()).transaction([RACES, 'problemSets', 'appSettings'], 'readwrite')
+      const transaction = (await open()).transaction([RACES, 'problemSets', CANDIDATES], 'readwrite')
       const store = transaction.objectStore(RACES)
       const problem = transaction.objectStore('problemSets').get(problemId)
-      const settings = transaction.objectStore('appSettings').get(SETTINGS_ID)
+      const candidate = transaction.objectStore(CANDIDATES).get(candidateId)
       const active = store.index(ACTIVE).getKey(1)
       return afterRead(transaction, active, () => {
         if (active.result !== undefined) throw new RaceActiveError()
-        if (!validProblem(problem.result) || !validSettings(settings.result)) {
-          throw new Error('문제 세트와 설정을 읽을 수 없습니다. 목록을 새로고침하세요.')
+        const selected = candidate.result
+        if (!validProblem(problem.result) || !validCandidate(selected) ||
+            !sameStoredValue(selected.plan.problemSet, problem.result) || selected.plan.expectedSeconds !== expected) {
+          throw new Error('문제 또는 예상 시간이 후보 생성 때와 다릅니다. 후보를 다시 생성하세요.')
         }
-        const settingsSnapshot = settings.result
-        const simulation = { ...SIMULATION_SETTINGS, difficulty: settingsSnapshot.initialSettings.difficulty,
-          conditions: settingsSnapshot.initialSettings.conditions }
-        const seed = crypto.getRandomValues(new Uint32Array(1))[0]
-        const plan = simulateOpponent(problem.result, expected, seed, simulation)
+        const { plan, settingsSnapshot } = selected
         const preparedAt = now()
         const race: RaceSession = { id: createId(), recordVersion: RACE_VERSION, scoreVersion: SCORE_VERSION,
-          revision: 0, status: 'prepared', activeKey: 1, plan, settingsSnapshot, preparedAt, draft: '',
+          revision: 0, status: 'prepared', activeKey: 1, candidateId, opponentPlanExposed: true, plan, settingsSnapshot, preparedAt, draft: '',
           clock: { observedAt: preparedAt, events: [] } }
         store.add(readRace(race))
         return race

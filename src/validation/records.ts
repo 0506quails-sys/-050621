@@ -34,7 +34,8 @@ export function validProblem(value: unknown): value is ProblemSet {
 
 export function validSettings(value: unknown): value is AppSettings {
   if (!isObject(value) || value.id !== SETTINGS_ID || value.recordVersion !== SETTINGS_RECORD_VERSION ||
-    !onlyKeys(value, ['id', 'recordVersion', 'initialSettings', 'updatedAt']) || !isUtc(value.updatedAt)) return false
+    !onlyKeys(value, ['id', 'recordVersion', 'initialSettings', 'updatedAt', 'personalizationEnabled']) || !isUtc(value.updatedAt) ||
+    (value.personalizationEnabled !== undefined && typeof value.personalizationEnabled !== 'boolean')) return false
   const settings = value.initialSettings
   if (!isObject(settings) || settings.version !== INITIAL_SETTINGS.version ||
     !onlyKeys(settings, ['version', 'difficulty', 'conditions', 'personalizationPriorSize']) ||

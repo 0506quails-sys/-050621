@@ -1,3 +1,4 @@
+import type { OpponentCandidate } from './candidates'
 import type { ProblemSet } from './problems'
 import type { RaceSession } from './race'
 import type { AppSettings } from './settings'
@@ -6,6 +7,7 @@ export interface BackupData {
   problemSets: ProblemSet[]
   appSettings: AppSettings[]
   raceSessions?: RaceSession[]
+  opponentCandidates?: OpponentCandidate[]
 }
 
 export interface BackupEnvelope {
@@ -14,7 +16,7 @@ export interface BackupEnvelope {
   databaseSchemaVersion: number
   appVersion: string
   exportedAt: string
-  scope: { stores: string[]; problemSetCount: number; appSettingsCount: number; raceSessionCount?: number }
+  scope: { stores: string[]; problemSetCount: number; appSettingsCount: number; raceSessionCount?: number; opponentCandidateCount?: number }
   data: BackupData
 }
 
@@ -29,6 +31,9 @@ export interface RestorePlan {
   identicalCount: number
   raceAdditions: RaceSession[]
   raceIdenticalCount: number
+  candidateAdditions: OpponentCandidate[]
+  candidateIdentical: number
+  candidateKept: number
   raceConflicts: { current: RaceSession; incoming: RaceSession }[]
   conflicts: { current: ProblemSet; incoming: ProblemSet }[]
 }
@@ -45,6 +50,7 @@ export interface RestoreResult {
   identical: number
   kept: number
   settingsChanged: boolean
+  candidates: { added: number; identical: number; kept: number }
   races: { added: number; replaced: number; identical: number; kept: number }
   completedAt: string
 }
@@ -70,7 +76,8 @@ export function sameStoredValue(a: unknown, b: unknown): boolean {
 
 export function planRestore(backup: ValidatedBackup, snapshot: BackupData): RestorePlan {
   const byId = new Map(snapshot.problemSets.map(record => [record.id, record]))
-  const plan: RestorePlan = { backup, snapshot, additions: [], identicalCount: 0, conflicts: [], raceAdditions: [], raceIdenticalCount: 0, raceConflicts: [] }
+  const plan: RestorePlan = { backup, snapshot, additions: [], identicalCount: 0, conflicts: [], raceAdditions: [], raceIdenticalCount: 0, raceConflicts: [],
+    candidateAdditions: [], candidateIdentical: 0, candidateKept: 0 }
   for (const incoming of backup.envelope.data.problemSets) {
     const current = byId.get(incoming.id)
     if (!current) plan.additions.push(incoming)
@@ -84,6 +91,13 @@ export function planRestore(backup: ValidatedBackup, snapshot: BackupData): Rest
     else if (sameStoredValue(current, incoming)) plan.raceIdenticalCount++
     else plan.raceConflicts.push({ current, incoming })
   }
+  const candidates = new Map(snapshot.opponentCandidates?.map(record => [record.id, record]))
+  for (const incoming of backup.envelope.data.opponentCandidates ?? []) {
+    const current = candidates.get(incoming.id)
+    if (!current) plan.candidateAdditions.push(incoming)
+    else if (sameStoredValue(current, incoming)) plan.candidateIdentical++
+    else plan.candidateKept++
+  }
   return plan
 }
 
@@ -92,6 +106,7 @@ export function sameRestoreSnapshot(a: BackupData, b: BackupData) {
   const meaningful = (data: BackupData) => ({
     problemSets: data.problemSets,
     appSettings: data.appSettings,
+    opponentCandidates: data.opponentCandidates,
     raceSessions: data.raceSessions?.map(({ revision, clock, ...race }) => ({ ...race, clockEvents: clock.events })),
   })
   return sameStoredValue(meaningful(a), meaningful(b))

@@ -1,5 +1,6 @@
+import type { OpponentCandidate } from './domain/candidates'
 import { isActive, type RaceSession } from './domain/race'
-import { RaceRecord, RaceSetup, RaceView, raceLabels } from './features/Race'
+import { RaceRecord, RaceView, raceLabels } from './features/Race'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ProblemSet } from './domain/problems'
@@ -20,6 +21,9 @@ function App() {
   const writePending = useRef(false)
   const [writing, setWriting] = useState(false)
   const [races, setRaces] = useState<RaceSession[]>()
+  const [candidates, setCandidates] = useState<OpponentCandidate[]>()
+  const [personalization, setPersonalization] = useState<boolean>()
+  const [candidateError, setCandidateError] = useState('')
   const [raceError, setRaceError] = useState('')
   const [records, setRecords] = useState<ProblemSet[]>()
   const [listError, setListError] = useState('')
@@ -58,6 +62,42 @@ function App() {
     }
   }, [page, reload])
 
+  useEffect(() => {
+    if (page.kind !== 'simulation') return
+    let live = true
+    let latest = 0
+    function refresh() {
+      const request = ++latest
+      Promise.all([repository.candidates(), repository.personalizationEnabled()]).then(([items, enabled]) => {
+        if (live && request === latest) {
+          setCandidates(items)
+          setPersonalization(enabled)
+          setCandidateError('')
+        }
+      }).catch(error => { if (live && request === latest) setCandidateError(storageMessage(error)) })
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => { live = false; window.removeEventListener('focus', refresh) }
+  }, [page, reload])
+
+  async function generateCandidates(id: string, expected: number) {
+    if (!beginWrite()) return
+    try {
+      const generated = await repository.generateCandidates(id, expected)
+      setCandidates(previous => [...generated, ...(previous ?? [])])
+      return generated
+    } finally { endWrite() }
+  }
+
+  async function togglePersonalization(enabled: boolean) {
+    if (!beginWrite()) return
+    try {
+      await repository.setPersonalization(enabled)
+      setPersonalization(enabled)
+    } finally { endWrite() }
+  }
+
   function onRaceChanged(race: RaceSession) {
     setRaces(previous => {
       const existing = previous?.find(item => item.id === race.id)
@@ -66,13 +106,13 @@ function App() {
     })
   }
 
-  async function prepareRace(id: string, expected: number) {
+  async function prepareRace(candidate: string, id: string, expected: number) {
     if (!beginWrite()) return
     try {
-      const race = await repository.prepareRace(id, expected)
+      const race = await repository.prepareRace(candidate, id, expected)
       onRaceChanged(race)
       const current = navigation.current.current
-      if (current.kind === 'race-setup' && current.id === id) navigation.show({ kind: 'race', id: race.id }, true)
+      if (current.kind === 'simulation' && current.id === id) navigation.show({ kind: 'race', id: race.id })
     } catch (error) {
       setReload(count => count + 1)
       throw error
@@ -110,7 +150,7 @@ function App() {
     if (!writePending.current) navigation.show(destination)
   }
 
-  const problemPage = page.kind === 'detail' || page.kind === 'simulation' || page.kind === 'race-setup'
+  const problemPage = page.kind === 'detail' || page.kind === 'simulation'
   const record = problemPage ? records?.find(item => item.id === page.id) : undefined
   const activeRace = races?.find(race => isActive(race.status))
   const viewedRace = page.kind === 'race' ? races?.find(item => item.id === page.id) : undefined
@@ -208,17 +248,22 @@ function App() {
           <button type="button" disabled={writing} onClick={() => navigate({ kind: 'simulation', id: record.id })}>
             경쟁자 시뮬레이션 확인
           </button>
-          <button type="button" className="primary" disabled={writing || !races || Boolean(raceError)}
-            onClick={() => navigate(activeRace ? { kind: 'race', id: activeRace.id } : { kind: 'race-setup', id: record.id })}>
-            {activeRace ? '진행 중 경쟁으로 돌아가기' : '경쟁 준비'}
-          </button>
+          {activeRace && <button type="button" disabled={writing} className="primary"
+            onClick={() => navigate({ kind: 'race', id: activeRace.id })}>진행 중 경쟁으로 돌아가기</button>}
           <QuestionTable questions={record.questions} />
         </section>
       </>}
+      {page.kind === 'simulation' && candidateError && <p role="alert" className="error">{candidateError}</p>}
       {page.kind === 'simulation' && record && <Simulation key={record.id} record={record} draft={drafts.get(record.id)}
-        onChange={draft => setDrafts(previous => new Map(previous).set(record.id, draft))} />}
-      {page.kind === 'race-setup' && record && <RaceSetup key={record.id} record={record} disabled={writing}
-        onPrepare={expected => prepareRace(record.id, expected)} />}
+        candidates={candidates?.filter(item => item.plan.problemSet.id === record.id) ?? []}
+        races={races ?? []} enabled={personalization ?? true}
+        disabled={writing || !candidates || personalization === undefined || Boolean(candidateError)}
+        activeRace={Boolean(activeRace)}
+        onChange={draft => setDrafts(previous => new Map(previous).set(record.id, draft))}
+        onGenerate={expected => generateCandidates(record.id, expected)}
+        onPrepare={(id, expected) => prepareRace(id, record.id, expected)}
+        onToggle={togglePersonalization}
+        onResume={() => { if (activeRace) navigate({ kind: 'race', id: activeRace.id }) }} />}
       {page.kind === 'history' && <>
         <h1>경쟁 기록</h1>
         {raceError ? <p role="alert" className="error">{raceError}</p> :

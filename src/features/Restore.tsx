@@ -175,6 +175,10 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
             </label>}
         </div>)}
       </>}
+      {Boolean(plan.backup.envelope.data.opponentCandidates?.length) && <>
+        <h3>상대 후보</h3>
+        <p>추가 {plan.candidateAdditions.length}개 · 동일 {plan.candidateIdentical}개 · 현재 후보 유지 {plan.candidateKept}개</p>
+      </>}
       <label className="restore-check">
         <input type="checkbox" checked={applySettings} disabled={busy || confirming}
           onChange={event => setApplySettings(event.target.checked)} />
@@ -204,6 +208,8 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
       <p role="status">추가 {result.added}개 · 바꾼 항목 {result.replaced}개 · 동일하여 건너뜀 {result.identical}개 · 현재 내용 유지 {result.kept}개</p>
       {Object.values(result.races).some(count => count > 0) &&
         <p>경쟁 기록 · 추가 {result.races.added}개 · 바꾼 항목 {result.races.replaced}개 · 동일 {result.races.identical}개 · 유지 {result.races.kept}개</p>}
+      {Object.values(result.candidates).some(count => count > 0) &&
+        <p>상대 후보 · 추가 {result.candidates.added}개 · 동일 {result.candidates.identical}개 · 유지 {result.candidates.kept}개</p>}
       <p>{result.settingsChanged ? '백업의 설정을 적용했습니다.' : '현재 설정을 유지했습니다.'}</p>
       <p>완료 시각 <time dateTime={result.completedAt}>{localTime(result.completedAt)}</time></p>
     </section>}

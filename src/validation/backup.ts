@@ -1,6 +1,6 @@
 import type { BackupEnvelope, ValidatedBackup } from '../domain/backup'
 import { isActive, RACE_VERSION } from '../domain/race'
-import { validRace } from './race'
+import { validCandidate, validRace } from './race'
 import { APP_IDENTIFIER } from '../domain/settings'
 import { isObject } from './input'
 import { isUtc, validProblem, validSettings } from './records'
@@ -31,7 +31,7 @@ export function validateBackup(raw: unknown): ValidatedBackup {
     invalid('appIdentifier', '풀이 노트에서 내보낸 데이터 백업 JSON을 선택하세요.')
   }
   const version = raw.backupFormatVersion
-  if (version !== 1 && version !== 2) invalid('backupFormatVersion', '지원하지 않는 백업 버전입니다. 백업을 만든 앱의 버전을 확인하세요.')
+  if (version !== 1 && version !== 2 && version !== 3) invalid('backupFormatVersion', '지원하지 않는 백업 버전입니다. 백업을 만든 앱의 버전을 확인하세요.')
   const envelope = fields(raw, [
     'appIdentifier', 'backupFormatVersion', 'databaseSchemaVersion', 'appVersion', 'exportedAt', 'scope', 'data',
   ], '$')
@@ -41,7 +41,9 @@ export function validateBackup(raw: unknown): ValidatedBackup {
   if (typeof envelope.appVersion !== 'string' || !envelope.appVersion.trim()) invalid('appVersion', '백업을 만든 앱 버전을 확인하세요.')
   if (!isUtc(envelope.exportedAt)) invalid('exportedAt', '백업 생성 시각이 올바르지 않습니다.')
 
-  const stores = version === 2 ? ['problemSets', 'appSettings', 'raceSessions'] : ['problemSets', 'appSettings']
+  const stores = ['problemSets', 'appSettings']
+  if (version >= 2) stores.push('raceSessions')
+  if (version >= 3) stores.push('opponentCandidates')
   const data = fields(envelope.data, stores, 'data')
   if (!Array.isArray(data.problemSets) || data.problemSets.length > MAX_BACKUP_SETS) {
     invalid('data.problemSets', '문제 세트 배열은 최대 10,000개까지 읽을 수 있습니다.')
@@ -57,7 +59,7 @@ export function validateBackup(raw: unknown): ValidatedBackup {
     seen.add(record.id)
   }
 
-  if (version === 2) {
+  if (version >= 2) {
     if (!Array.isArray(data.raceSessions) || data.raceSessions.length > MAX_BACKUP_RACES) {
       invalid('data.raceSessions', '경쟁 기록 배열은 최대 10,000개까지 읽을 수 있습니다.')
     }
@@ -65,20 +67,34 @@ export function validateBackup(raw: unknown): ValidatedBackup {
     let active = 0
     for (const [index, race] of data.raceSessions.entries()) {
       const path = `data.raceSessions[${index}]`
-      if (isObject(race) && race.recordVersion !== RACE_VERSION) invalid(path, '지원하지 않는 경쟁 기록 버전입니다.')
+      if (isObject(race) && race.recordVersion !== 1 && (version === 2 || race.recordVersion !== RACE_VERSION)) invalid(path, '지원하지 않는 경쟁 기록 버전입니다.')
       if (!validRace(race)) invalid(path, '저장된 경쟁 계획, 상태 또는 결과가 올바르지 않습니다.')
       if (raceIds.has(race.id)) invalid(path, '같은 경쟁 ID가 백업에 여러 번 있습니다.')
       raceIds.add(race.id)
       if (isActive(race.status) && ++active > 1) invalid(path, '백업에 활성 경쟁이 둘 이상 있습니다.')
     }
   }
+  if (version >= 3) {
+    if (!Array.isArray(data.opponentCandidates) || data.opponentCandidates.length > 10_000) {
+      invalid('data.opponentCandidates', '후보 배열은 최대 10,000개까지 읽을 수 있습니다.')
+    }
+    const ids = new Set<string>()
+    for (const [index, candidate] of data.opponentCandidates.entries()) {
+      const path = `data.opponentCandidates[${index}]`
+      if (!validCandidate(candidate)) invalid(path, '저장된 후보 계획 또는 개인화 모델이 올바르지 않습니다.')
+      if (ids.has(candidate.id)) invalid(path, '같은 상대 후보 ID가 백업에 여러 번 있습니다.')
+      ids.add(candidate.id)
+    }
+  }
   const counts = ['stores', 'problemSetCount', 'appSettingsCount']
-  if (version === 2) counts.push('raceSessionCount')
+  if (version >= 2) counts.push('raceSessionCount')
+  if (version >= 3) counts.push('opponentCandidateCount')
   const scope = fields(envelope.scope, counts, 'scope')
   if (!Array.isArray(scope.stores) || scope.stores.length !== stores.length ||
       !stores.every(store => (scope.stores as unknown[]).includes(store)) ||
       scope.problemSetCount !== data.problemSets.length || scope.appSettingsCount !== data.appSettings.length ||
-      (version === 2 && scope.raceSessionCount !== (data.raceSessions as unknown[]).length)) {
+      (version >= 2 && scope.raceSessionCount !== (data.raceSessions as unknown[]).length) ||
+      (version >= 3 && scope.opponentCandidateCount !== (data.opponentCandidates as unknown[]).length)) {
     invalid('scope', '백업에 표시된 저장 범위와 실제 데이터가 다릅니다. 원본 백업을 선택하세요.')
   }
   return { envelope: envelope as unknown as BackupEnvelope }

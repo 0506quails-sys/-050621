@@ -1,8 +1,9 @@
+import type { PersonalizationModel } from './personalization'
 import type { ProblemSet } from './problems'
 import { PRNG_VERSION, seededRandom } from './random'
-import { DIFFICULTIES, SIMULATION_SETTINGS, type Difficulty, type SimulationSettings } from './settings'
+import { DIFFICULTIES, SIMULATION_SETTINGS, type AppSettings, type Difficulty, type SimulationSettings } from './settings'
 
-export const SIMULATION_VERSION = 1
+export const SIMULATION_VERSION = 2
 
 interface ActionInterval {
   kind: 'solve' | 'stall'
@@ -29,7 +30,8 @@ export interface SimulationPlan {
   ability: Record<Difficulty, number>
   expectedSeconds: number
   seed: number
-  algorithmVersion: typeof SIMULATION_VERSION
+  algorithmVersion: 1 | typeof SIMULATION_VERSION
+  personalization?: { enabled: boolean; model: PersonalizationModel }
   prngVersion: typeof PRNG_VERSION
   condition: SimulationSettings['conditions'][number]
   questions: SimulatedQuestion[]
@@ -78,7 +80,7 @@ function sampleVariation(next: () => number, bound: number, settings: Simulation
 }
 
 export function simulateOpponent(problemSet: ProblemSet, expected: number, seed: number,
-  settings: SimulationSettings = SIMULATION_SETTINGS): SimulationPlan {
+  settings: SimulationSettings = SIMULATION_SETTINGS, personalization?: SimulationPlan['personalization']): SimulationPlan {
   if (!Number.isFinite(expected) || expected <= 0 || !Array.isArray(problemSet.questions) ||
       problemSet.questions.length === 0 || problemSet.questions.some(question => !DIFFICULTIES.includes(question.difficulty))) {
     throw new Error('문항의 난이도와 양수인 전체 예상 시간을 확인하세요.')
@@ -92,13 +94,14 @@ export function simulateOpponent(problemSet: ProblemSet, expected: number, seed:
   if (!Number.isFinite(weight)) throw new Error('시간 가중치의 합이 너무 큽니다.')
   const unit = expected / weight
   const ability = Object.fromEntries(DIFFICULTIES.map(level =>
-    [level, settings.difficulty[level].correctProbability])) as SimulationPlan['ability']
+    [level, personalization?.enabled ? personalization.model.accuracy[level].probability : settings.difficulty[level].correctProbability])) as SimulationPlan['ability']
 
   let totalSeconds = 0
   let wrongCount = 0
   const questions = problemSet.questions.map((question): SimulatedQuestion => {
     const rule = settings.difficulty[question.difficulty]
-    const baseSeconds = unit * rule.timeWeight
+    const factor = personalization?.enabled ? personalization.model.timeFactors[question.difficulty] : 1
+    const baseSeconds = unit * rule.timeWeight * factor
     const variation = sampleVariation(next, rule.variation, settings)
     const solvingSeconds = baseSeconds * condition.timeMultiplier * (1 + variation)
     const correctProbability = Math.max(0, Math.min(1, ability[question.difficulty] + condition.accuracyOffset))
@@ -120,5 +123,12 @@ export function simulateOpponent(problemSet: ProblemSet, expected: number, seed:
   })
   return { problemSet: structuredClone(problemSet), settings: structuredClone(settings), ability,
     expectedSeconds: expected, seed, algorithmVersion: SIMULATION_VERSION, prngVersion: PRNG_VERSION,
-    condition: { ...condition }, questions, totalSeconds, wrongCount }
+    condition: { ...condition }, questions, totalSeconds, wrongCount,
+    ...(personalization ? { personalization: structuredClone(personalization) } : {}) }
+}
+
+export function simulationSettingsFor(snapshot: AppSettings, version: SimulationPlan['algorithmVersion']) {
+  return { ...SIMULATION_SETTINGS,
+    difficulty: version === 1 ? snapshot.initialSettings.difficulty : SIMULATION_SETTINGS.difficulty,
+    conditions: snapshot.initialSettings.conditions }
 }

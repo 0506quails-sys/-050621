@@ -18,7 +18,7 @@ const expected = 30
 
 function prepared(): RaceSession {
   return {
-    id: 'test-race', recordVersion: 1, revision: 0, status: 'prepared', activeKey: 1, plan: simulateOpponent(input, expected, 42),
+    id: 'test-race', recordVersion: 1, revision: 0, status: 'prepared', activeKey: 1, plan: { ...simulateOpponent(input, expected, 42), algorithmVersion: 1 },
     settingsSnapshot: settings, preparedAt: origin, draft: '', scoreVersion: 1, clock: { observedAt: origin, events: [] },
   }
 }
@@ -83,17 +83,21 @@ test('clock changes remain flagged without correcting elapsed time', () => {
 async function create(now: () => number, factory = new IDBFactory()) {
   const repo = createRepository(factory, now)
   const problem = await repo.add(input, expected)
-  return { repo, problem, factory }
+  const [candidate] = await repo.generateCandidates(problem.id, expected)
+  return { repo, problem, factory, candidate }
 }
 
 test('checks active count and revision across tabs, resumes exact plan after inactivity, persists draft and result', async () => {
   let now = origin
-  const { repo, problem, factory } = await create(() => now)
+  const { repo, problem, factory, candidate } = await create(() => now)
   const other = createRepository(factory, () => now)
-  const starts = await Promise.allSettled([repo.prepareRace(problem.id, expected), other.prepareRace(problem.id, expected)])
+  const starts = await Promise.allSettled([repo.prepareRace(candidate.id, problem.id, expected), other.prepareRace(candidate.id, problem.id, expected)])
   expect(starts.filter(result => result.status === 'fulfilled')).toHaveLength(1)
   expect(starts.find(result => result.status === 'rejected')).toMatchObject({ reason: expect.any(RaceActiveError) })
   const [ready] = await repo.races()
+  expect(ready.plan).toEqual(candidate.plan)
+  expect(ready).toMatchObject({ candidateId: candidate.id, opponentPlanExposed: true })
+  expect(await createRepository(factory).race(ready.id)).toEqual(ready)
   now += 10_000
   const run = await repo.updateRace(ready.id, ready.revision, { type: 'start' })
   await expect(other.updateRace(ready.id, ready.revision, { type: 'start' })).rejects.toBeInstanceOf(RaceChangedError)
@@ -114,17 +118,17 @@ test('checks active count and revision across tabs, resumes exact plan after ina
 })
 
 test('quota and aborted writes roll back preparation, start and final result', async () => {
-  const { repo, problem } = await create(() => origin)
+  const { repo, problem, candidate } = await create(() => origin)
   const add = IDBObjectStore.prototype.add
   const broken = vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (this: IDBObjectStore, ...args) {
     const request = add.apply(this, args)
     if (this.name === 'raceSessions') request.addEventListener('success', () => this.transaction.abort())
     return request
   })
-  try { await expect(repo.prepareRace(problem.id, expected)).rejects.toMatchObject({ name: 'AbortError' }) }
+  try { await expect(repo.prepareRace(candidate.id, problem.id, expected)).rejects.toMatchObject({ name: 'AbortError' }) }
   finally { broken.mockRestore() }
   expect(await repo.races()).toEqual([])
-  const ready = await repo.prepareRace(problem.id, expected)
+  const ready = await repo.prepareRace(candidate.id, problem.id, expected)
   let fault = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('', 'QuotaExceededError') })
   try { await expect(repo.updateRace(ready.id, ready.revision, { type: 'start' })).rejects.toMatchObject({ name: 'QuotaExceededError' }) }
   finally { fault.mockRestore() }
@@ -140,12 +144,12 @@ test('quota and aborted writes roll back preparation, start and final result', a
 })
 
 test('backs up active drafts and completed results, retains records on legacy restore, and rejects active conflicts', async () => {
-  const { repo, problem } = await create(() => origin)
-  const ready = await repo.prepareRace(problem.id, expected)
+  const { repo, problem, candidate } = await create(() => origin)
+  const ready = await repo.prepareRace(candidate.id, problem.id, expected)
   const running = await repo.updateRace(ready.id, 0, { type: 'start' })
   const grading = await repo.updateRace(running.id, running.revision, { type: 'complete' }, origin + 60_000)
   const archived = await repo.updateRace(grading.id, grading.revision, { type: 'grade', text: '', allCorrect: true }, origin + 60_001)
-  const second = await repo.prepareRace(problem.id, expected)
+  const second = await repo.prepareRace(candidate.id, problem.id, expected)
   const open = await repo.updateRace(second.id, 0, { type: 'start' })
   const grade = await repo.updateRace(open.id, open.revision, { type: 'complete' }, origin + 100)
   const draft = await repo.updateRace(grade.id, grade.revision, { type: 'draft', text: '3-1' }, origin + 101)
@@ -165,7 +169,7 @@ test('backs up active drafts and completed results, retains records on legacy re
   await expect(other.restore(await other.preview(validateBackup(activeConflict)), { ...keep,
     replaceRaceIds: new Set([draft.id]) })).rejects.toThrow('덮어쓸 수 없습니다')
   const third = await create(() => origin)
-  await third.repo.prepareRace(third.problem.id, expected)
+  await third.repo.prepareRace(third.candidate.id, third.problem.id, expected)
   await expect(third.repo.restore(await third.repo.preview(validateBackup(envelope)), keep)).rejects.toThrow('둘 이상')
   expect(await third.repo.races()).toHaveLength(1)
 })

@@ -71,6 +71,7 @@ test('a simulation result survives rerender and return and never alters original
   const initial = await result.innerText()
   await page.getByRole('textbox', { name: '분', exact: true }).fill('9')
   await expect(page.getByText(/이전 입력 기준/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '이 상대와 경쟁 준비' })).toBeDisabled()
   expect(await result.innerText()).toBe(initial)
   await backButton(page).tap()
   await expect(page.getByRole('heading', { name: '문제 세트 상세' })).toBeVisible()
@@ -87,7 +88,7 @@ test('a simulation result survives rerender and return and never alters original
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: '백업 내보내기' }).tap()
   const data = JSON.parse(await readFile(await (await download).path(), 'utf8'))
-  expect(Object.keys(data.data).sort()).toEqual(['appSettings', 'problemSets', 'raceSessions'])
+  expect(Object.keys(data.data).sort()).toEqual(['appSettings', 'opponentCandidates', 'problemSets', 'raceSessions'])
   expect(data.data.problemSets[0].defaultExpectedSeconds).toBe(492)
 })
 
@@ -97,7 +98,7 @@ test('browser Back during a pending registration cannot create duplicate writes'
   await fillRegistration(page)
   await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('study-pace', 2)
+      const request = indexedDB.open('study-pace', 3)
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })

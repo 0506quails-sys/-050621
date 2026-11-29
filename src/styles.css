@@ -99,3 +99,7 @@ button.back-button { padding-inline: 12px; }
 .race-progress { display: block; width: 100%; min-height: 18px; margin-block: 14px; accent-color: #325c52; }
 .race-scores { min-width: 310px; }
 .race-scores th:nth-child(3) { width: 30%; }
+
+.candidate-list { display: grid; gap: 0.375rem; border: 0; padding: 0; margin: 0 0 0.875rem; }
+.candidate-list legend { font-weight: 700; margin-bottom: 0.375rem; }
+.candidate-list input { flex-shrink: 0; }

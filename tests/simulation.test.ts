@@ -18,7 +18,7 @@ test('a plan is deterministic, detached from its inputs, and JSON round-trippabl
   const settings = structuredClone(SIMULATION_SETTINGS)
   const plan = simulateOpponent(input, 490, 12345678, settings)
   expect(plan).toEqual(simulateOpponent(input, 490, 12345678, settings))
-  expect(plan).toMatchObject({ seed: 12345678, algorithmVersion: 1, prngVersion: 'mulberry32-v1', expectedSeconds: 490 })
+  expect(plan).toMatchObject({ seed: 12345678, algorithmVersion: 2, prngVersion: 'mulberry32-v1', expectedSeconds: 490 })
   expect(plan.ability).toEqual({ 하: 0.95, 중: 0.8, 상: 0.5 })
   expect(JSON.parse(JSON.stringify(plan))).toEqual(plan)
   expect(input).toEqual(problemSet)

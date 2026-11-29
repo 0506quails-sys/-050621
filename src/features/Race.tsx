@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CLOCK_CHECKPOINT_MS, clockSignal, elapsedSeconds, isActive, MAX_DRAFT_LENGTH, opponentProgress,
   type ClockSignal, type RaceAction, type RaceSession } from '../domain/race'
-import { expectedSeconds, type ProblemSet } from '../domain/problems'
 import { RaceChangedError, type RaceRepository } from '../storage/races'
 import { storageMessage } from '../storage/repository'
 
@@ -16,37 +15,6 @@ export const raceLabels = {
 
 function message(cause: unknown) {
   return cause instanceof Error && !(cause instanceof DOMException) ? cause.message : storageMessage(cause)
-}
-
-export function RaceSetup({ record, disabled, onPrepare }: {
-  record: ProblemSet
-  disabled: boolean
-  onPrepare: (expected: number) => Promise<void>
-}) {
-  const [minutes, setMinutes] = useState(String(Math.floor(record.defaultExpectedSeconds / 60)))
-  const [part, setPart] = useState(String(record.defaultExpectedSeconds % 60))
-  const [error, setError] = useState('')
-  async function submit(event: FormEvent) {
-    event.preventDefault()
-    setError('')
-    try {
-      await onPrepare(expectedSeconds(minutes, part))
-    } catch (cause) { setError(message(cause)) }
-  }
-  return <>
-    <h1>경쟁 준비</h1>
-    <p className="intro">{record.title} · 총 {record.questions.length}문제</p>
-    <form className="panel" onSubmit={submit}>
-      <h2>전체 예상 시간</h2>
-      <div className="time-fields">
-        <label>분<input inputMode="numeric" value={minutes} disabled={disabled} onChange={e => setMinutes(e.target.value)} /></label>
-        <label>초<input inputMode="numeric" value={part} disabled={disabled} onChange={e => setPart(e.target.value)} /></label>
-      </div>
-      <p>준비를 마친 뒤 경쟁 시작을 누르면 시간이 흐릅니다.</p>
-      {error && <p role="alert" className="error">{error}</p>}
-      <button type="submit" className="primary" disabled={disabled}>경쟁 준비 저장</button>
-    </form>
-  </>
 }
 
 export function RaceRecord({ race }: { race: RaceSession }) {
@@ -218,6 +186,7 @@ export function RaceView({ race, repository, onChanged, beginWrite, endWrite, wr
     {race.status === 'prepared' ? <section className="panel">
       <h2>경쟁 계획 저장 완료</h2>
       <p>예상 시간 {seconds(race.plan.expectedSeconds)} · 총 {race.plan.questions.length}문제</p>
+      {race.opponentPlanExposed && <p>시뮬레이션에서 선택한 상대의 행동표를 그대로 사용합니다.</p>}
       <p>시작 후에는 화면을 닫아도 시간이 흐릅니다.</p>
       <button type="button" className="primary" disabled={blocked} onClick={() => void dispatch({ type: 'start' }, Date.now())}>
         경쟁 시작

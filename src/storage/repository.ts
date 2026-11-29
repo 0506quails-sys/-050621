@@ -1,5 +1,6 @@
+import { CANDIDATES, candidateRepository, type CandidateRepository } from './candidates'
 import { isActive } from '../domain/race'
-import { validRace } from '../validation/race'
+import { validCandidate, validRace } from '../validation/race'
 import { createRaceStore, raceRepository, RACES, type RaceRepository } from './races'
 import { afterRead, complete } from './transaction'
 import { planRestore, sameRestoreSnapshot, sameStoredValue, type BackupData, type BackupEnvelope, type RestoreChoices,
@@ -39,7 +40,7 @@ export function storageMessage(error: unknown) {
   }
 }
 
-const BACKUP_STORES = [PROBLEMS, SETTINGS, RACES]
+const BACKUP_STORES = [PROBLEMS, SETTINGS, RACES, CANDIDATES]
 
 async function withBackupData<T>(db: IDBDatabase, mode: IDBTransactionMode,
   useData: (data: BackupData, transaction: IDBTransaction) => T): Promise<T> {
@@ -47,15 +48,17 @@ async function withBackupData<T>(db: IDBDatabase, mode: IDBTransactionMode,
   const problems = transaction.objectStore(PROBLEMS).getAll()
   const settings = transaction.objectStore(SETTINGS).getAll()
   const races = transaction.objectStore(RACES).getAll()
-  return afterRead(transaction, races, () => {
+  const candidates = transaction.objectStore(CANDIDATES).getAll()
+  return afterRead(transaction, candidates, () => {
     const problemSets: unknown[] = problems.result
     const appSettings: unknown[] = settings.result
     const raceSessions: unknown[] = races.result
-    if (!problemSets.every(validProblem) || appSettings.length !== 1 || !appSettings.every(validSettings) ||
+    const opponentCandidates: unknown[] = candidates.result
+    if (!opponentCandidates.every(validCandidate) || !problemSets.every(validProblem) || appSettings.length !== 1 || !appSettings.every(validSettings) ||
         !raceSessions.every(validRace) || raceSessions.filter(race => isActive(race.status)).length > 1) {
       throw new DOMException('Invalid stored records', 'DataValidationError')
     }
-    return useData({ problemSets, appSettings, raceSessions }, transaction)
+    return useData({ problemSets, appSettings, raceSessions, opponentCandidates }, transaction)
   })
 }
 
@@ -68,6 +71,7 @@ function migrate(db: IDBDatabase, oldVersion: number) {
     } satisfies AppSettings)
   }
   if (oldVersion < 2) createRaceStore(db)
+  if (oldVersion < 3) db.createObjectStore(CANDIDATES, { keyPath: 'id' })
 }
 
 // A persisted UUID uses Web Crypto even on an HTTP origin with getRandomValues only.
@@ -81,7 +85,7 @@ function createId() {
     hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
-export function createRepository(factory?: IDBFactory, now = Date.now): Repository & RestoreRepository & RaceRepository {
+export function createRepository(factory?: IDBFactory, now = Date.now): Repository & RestoreRepository & RaceRepository & CandidateRepository {
   let connection: Promise<IDBDatabase> | undefined
 
   function open() {
@@ -131,6 +135,7 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
 
   return {
     ...raceRepository(open, createId, now),
+    ...candidateRepository(open, createId, now),
     async list() {
       const db = await open()
       const transaction = db.transaction(PROBLEMS, 'readonly')
@@ -155,7 +160,7 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
       return withBackupData(await open(), 'readonly', data => ({
         appIdentifier: APP_IDENTIFIER, appVersion: APP_VERSION, backupFormatVersion: BACKUP_VERSION,
         databaseSchemaVersion: DATABASE_VERSION, exportedAt: new Date().toISOString(),
-        scope: { stores: [...BACKUP_STORES], problemSetCount: data.problemSets.length, appSettingsCount: data.appSettings.length, raceSessionCount: data.raceSessions!.length },
+        scope: { stores: [...BACKUP_STORES], problemSetCount: data.problemSets.length, appSettingsCount: data.appSettings.length, raceSessionCount: data.raceSessions!.length, opponentCandidateCount: data.opponentCandidates!.length },
         data,
       }))
     },
@@ -180,19 +185,26 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
         if ([...(data.raceSessions ?? []), ...current.raceAdditions].filter(race => isActive(race.status)).length > 1) {
           throw new Error('활성 경쟁이 둘 이상 생기는 백업입니다. 기존 경쟁을 마친 뒤 다시 시도하세요.')
         }
+        const candidates = transaction.objectStore(CANDIDATES)
+        for (const candidate of current.candidateAdditions) candidates.add(candidate)
         const races = transaction.objectStore(RACES)
         for (const race of current.raceAdditions) races.add(race)
         for (const { incoming } of raceReplacements) races.put(incoming)
         const problems = transaction.objectStore(PROBLEMS)
         for (const record of current.additions) problems.add(record)
         for (const { incoming } of replacements) problems.put(incoming)
-        const incomingSettings = backup.envelope.data.appSettings
-        const settingsChanged = applySettings && !sameStoredValue(data.appSettings, incomingSettings)
-        if (settingsChanged) transaction.objectStore(SETTINGS).put(incomingSettings[0])
+        const incomingSettings = backup.envelope.data.appSettings[0]
+        const currentPreference = data.appSettings[0].personalizationEnabled
+        const settings = backup.envelope.backupFormatVersion < 3 && currentPreference !== undefined
+          ? { ...incomingSettings, personalizationEnabled: currentPreference } : incomingSettings
+        const settingsChanged = applySettings && !sameStoredValue(data.appSettings[0], settings)
+        if (settingsChanged) transaction.objectStore(SETTINGS).put(settings)
         return { kind: 'complete', result: {
           added: current.additions.length, replaced: replacements.length,
           identical: current.identicalCount, kept: current.conflicts.length - replacements.length,
           settingsChanged, completedAt: '',
+          candidates: { added: current.candidateAdditions.length, identical: current.candidateIdentical,
+            kept: current.candidateKept },
           races: { added: current.raceAdditions.length, replaced: raceReplacements.length,
             identical: current.raceIdenticalCount, kept: current.raceConflicts.length - raceReplacements.length },
         } }

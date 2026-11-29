@@ -2,9 +2,9 @@ import app from '../../package.json'
 
 export const APP_IDENTIFIER = 'study-pace'
 export const APP_VERSION = app.version
-export const DATABASE_VERSION = 2
+export const DATABASE_VERSION = 3
 export const INPUT_VERSION = 1
-export const BACKUP_VERSION = 2
+export const BACKUP_VERSION = 3
 export const PROBLEM_RECORD_VERSION = 1
 export const SETTINGS_RECORD_VERSION = 1
 export const SETTINGS_ID = 'default'
@@ -33,6 +33,7 @@ export interface AppSettings {
   id: typeof SETTINGS_ID
   recordVersion: number
   initialSettings: typeof INITIAL_SETTINGS
+  personalizationEnabled?: boolean
   updatedAt: string
 }
 
@@ -46,3 +47,13 @@ export const SIMULATION_SETTINGS = {
   stall: { probability: 0.05, minFraction: 0.10, maxFraction: 0.30 },
 }
 export type SimulationSettings = typeof SIMULATION_SETTINGS
+
+export const PERSONALIZATION_POLICY = {
+  version: 1,
+  accuracyPrior: 20,
+  timePrior: 10,
+  minimumSeparatedSamples: 30,
+  ridge: 5,
+  minTimeFactor: 0.5,
+  maxTimeFactor: 2,
+}

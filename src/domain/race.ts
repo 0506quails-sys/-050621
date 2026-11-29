@@ -1,7 +1,7 @@
 import type { SimulationPlan } from './simulation'
 import type { AppSettings } from './settings'
 
-export const RACE_VERSION = 1
+export const RACE_VERSION = 2
 export const SCORE_VERSION = 1
 export const TIE_TOLERANCE = 1e-9
 export const CLOCK_CHECKPOINT_MS = 5_000
@@ -28,7 +28,10 @@ export interface RaceResult {
 
 export interface RaceSession {
   id: string
-  recordVersion: typeof RACE_VERSION
+  recordVersion: 1 | typeof RACE_VERSION
+  candidateId?: string
+  opponentPlanExposed?: true
+  testRecord?: true
   revision: number
   status: RaceStatus
   activeKey?: 1
