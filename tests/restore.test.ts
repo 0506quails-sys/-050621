@@ -44,7 +44,8 @@ test('restores a real stage 1 file and preserves current-version backup data in 
   const exported = await source.backup()
   expect(exported.appVersion).toBe(APP_VERSION)
   expect(exported.backupFormatVersion).toBe(BACKUP_VERSION)
-  expect(exported.data).toEqual({ ...original.envelope.data, raceSessions: [], opponentCandidates: [], rewards: [] })
+  expect(exported.data).toEqual({ ...original.envelope.data, raceSessions: [], opponentCandidates: [], rewards: [],
+    goals: [], goalChecks: [], goalScheduleChanges: [] })
   const target = await testRepository()
   await target.restore(await target.preview(validateBackup(exported)), { ...keep, applySettings: true })
   expect((await target.backup()).data).toEqual(exported.data)
@@ -168,7 +169,8 @@ test('migrates the existing v1 database without replacing either original store'
   const deletion = vi.spyOn(factory, 'deleteDatabase')
   const repository = await testRepository(factory)
   const baseline = await repository.backup()
-  expect(baseline.data).toEqual({ ...original.envelope.data, raceSessions: [], opponentCandidates: [], rewards: [] })
+  expect(baseline.data).toEqual({ ...original.envelope.data, raceSessions: [], opponentCandidates: [], rewards: [],
+    goals: [], goalChecks: [], goalScheduleChanges: [] })
   expect((await repository.preview(original)).identicalCount).toBe(1)
   const next = await repository.add(sample, 70)
   expect(await repository.list()).toEqual(expect.arrayContaining([sample, next]))

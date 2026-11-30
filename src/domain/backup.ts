@@ -3,8 +3,9 @@ import type { ProblemSet } from './problems'
 import type { RaceSession } from './race'
 import type { AppSettings } from './settings'
 import type { RewardRecord } from './rewards'
+import type { Goal, GoalCheck, GoalData, GoalScheduleChange } from './goals'
 
-export interface BackupData {
+export interface BackupData extends Partial<GoalData> {
   problemSets: ProblemSet[]
   appSettings: AppSettings[]
   raceSessions?: RaceSession[]
@@ -18,7 +19,17 @@ export interface BackupEnvelope {
   databaseSchemaVersion: number
   appVersion: string
   exportedAt: string
-  scope: { stores: string[]; problemSetCount: number; appSettingsCount: number; raceSessionCount?: number; opponentCandidateCount?: number; rewardRecordCount?: number }
+  scope: {
+    stores: string[]
+    problemSetCount: number
+    appSettingsCount: number
+    raceSessionCount?: number
+    opponentCandidateCount?: number
+    rewardRecordCount?: number
+    goalCount?: number
+    goalCheckCount?: number
+    goalScheduleChangeCount?: number
+  }
   data: BackupData
 }
 
@@ -39,6 +50,10 @@ export interface RestorePlan {
   rewardAdditions: RewardRecord[]
   rewardKept: number
   rewardConflict: boolean
+  goalAdditions: Goal[]
+  goalCheckAdditions: GoalCheck[]
+  goalScheduleChangeAdditions: GoalScheduleChange[]
+  goalKept: number
   raceConflicts: { current: RaceSession; incoming: RaceSession }[]
   conflicts: { current: ProblemSet; incoming: ProblemSet }[]
 }
@@ -58,6 +73,7 @@ export interface RestoreResult {
   candidates: { added: number; identical: number; kept: number }
   races: { added: number; replaced: number; identical: number; kept: number }
   rewards?: { added: number; kept: number }
+  goals?: { added: number; kept: number; checksAdded?: number; scheduleChangesAdded?: number }
   completedAt: string
 }
 
@@ -83,7 +99,8 @@ export function sameStoredValue(a: unknown, b: unknown): boolean {
 export function planRestore(backup: ValidatedBackup, snapshot: BackupData): RestorePlan {
   const byId = new Map(snapshot.problemSets.map(record => [record.id, record]))
   const plan: RestorePlan = { backup, snapshot, additions: [], identicalCount: 0, conflicts: [], raceAdditions: [], raceIdenticalCount: 0, raceConflicts: [],
-    candidateAdditions: [], candidateIdentical: 0, candidateKept: 0, rewardAdditions: [], rewardKept: 0, rewardConflict: false }
+    candidateAdditions: [], candidateIdentical: 0, candidateKept: 0, rewardAdditions: [], rewardKept: 0, rewardConflict: false,
+    goalAdditions: [], goalCheckAdditions: [], goalScheduleChangeAdditions: [], goalKept: 0 }
   for (const incoming of backup.envelope.data.problemSets) {
     const current = byId.get(incoming.id)
     if (!current) plan.additions.push(incoming)
@@ -113,7 +130,38 @@ export function planRestore(backup: ValidatedBackup, snapshot: BackupData): Rest
       else plan.rewardKept++
     }
   }
+  mergeGoals(plan)
   return plan
+}
+
+function mergeGoals(plan: RestorePlan) {
+  const { snapshot } = plan
+  const incoming = plan.backup.envelope.data
+  const currentGoals = new Map(snapshot.goals?.map(goal => [goal.id, goal]))
+  const conflicted = new Set<string>()
+  for (const goal of incoming.goals ?? []) {
+    const current = currentGoals.get(goal.id)
+    if (!current) plan.goalAdditions.push(goal)
+    else if (!sameStoredValue(current, goal)) {
+      conflicted.add(goal.id)
+      plan.goalKept++
+    }
+  }
+  const checkKey = (check: GoalCheck) => JSON.stringify([check.goalId, check.date])
+  const currentChecks = new Map(snapshot.goalChecks?.map(check => [checkKey(check), check]))
+  for (const check of incoming.goalChecks ?? []) {
+    if (conflicted.has(check.goalId)) continue
+    const current = currentChecks.get(checkKey(check))
+    if (!current) plan.goalCheckAdditions.push(check)
+    else if (!sameStoredValue(current, check)) plan.goalKept++
+  }
+  const currentChanges = new Map(snapshot.goalScheduleChanges?.map(change => [change.id, change]))
+  for (const change of incoming.goalScheduleChanges ?? []) {
+    if (conflicted.has(change.goalId)) continue
+    const current = currentChanges.get(change.id)
+    if (!current) plan.goalScheduleChangeAdditions.push(change)
+    else if (!sameStoredValue(current, change)) plan.goalKept++
+  }
 }
 
 // A wall-clock checkpoint alone does not invalidate restore choices.
@@ -123,6 +171,9 @@ export function sameRestoreSnapshot(a: BackupData, b: BackupData) {
     appSettings: data.appSettings,
     opponentCandidates: data.opponentCandidates,
     rewards: data.rewards,
+    goals: data.goals,
+    goalChecks: data.goalChecks,
+    goalScheduleChanges: data.goalScheduleChanges,
     raceSessions: data.raceSessions?.map(({ revision, clock, ...race }) => ({ ...race, clockEvents: clock.events })),
   })
   return sameStoredValue(meaningful(a), meaningful(b))

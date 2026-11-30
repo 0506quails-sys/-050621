@@ -1,3 +1,5 @@
+import { goalDate, type Goal, type GoalData } from './domain/goals'
+import { GoalHome, GoalScreen } from './features/Goals'
 import type { TimeSelection, TimeSource } from './domain/timeRecommendation'
 import { useOpponentNames, raceNameKey } from './features/opponentNames'
 import { formatDuration, formatRecordDate, outcomeLabels, scoreNumber } from './features/presentation'
@@ -33,6 +35,11 @@ function App() {
   const [generating, setGenerating] = useState(false)
   const [registerDirty, setRegisterDirty] = useState(false)
   const [restoreDirty, setRestoreDirty] = useState(false)
+  const [goalDirty, setGoalDirty] = useState(false)
+  const [goals, setGoals] = useState<GoalData>()
+  const [goalsError, setGoalsError] = useState('')
+  const [today, setToday] = useState(goalDate)
+  const goalRead = useRef(0)
   const [rewardDirty, setRewardDirty] = useState(false)
   const [rewards, setRewards] = useState<RewardSummary>()
   const [rewardError, setRewardError] = useState('')
@@ -53,6 +60,47 @@ function App() {
   const [exporting, setExporting] = useState(false)
   const exportLock = useRef(false)
   const main = useRef<HTMLElement>(null)
+
+  async function refreshGoals() {
+    const request = ++goalRead.current
+    try {
+      const data = await repository.goalData()
+      if (request === goalRead.current) { setGoals(data); setGoalsError('') }
+    } catch (error) {
+      if (request === goalRead.current) setGoalsError(storageMessage(error))
+    }
+  }
+
+  useEffect(() => {
+    void refreshGoals()
+    const onFocus = () => { setToday(goalDate()); void refreshGoals() }
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('pageshow', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      window.removeEventListener('pageshow', onFocus)
+      document.removeEventListener('visibilitychange', onFocus)
+    }
+  }, [reload, page, today])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setToday(goalDate()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  async function writeGoal<T>(write: () => Promise<T>): Promise<T> {
+    if (!beginWrite()) throw new Error('저장 작업이 끝난 뒤 다시 시도하세요.')
+    try { return await write() }
+    finally {
+      setToday(goalDate())
+      await refreshGoals()
+      endWrite()
+    }
+  }
+
+  const openGoal = (id: string) => navigate({ kind: 'goal', id })
+  const checkGoal = (goal: Goal, completed: boolean) => writeGoal(() => repository.checkGoal(goal, today, completed))
 
   async function refreshRewards() {
     const request = ++rewardRead.current
@@ -211,7 +259,7 @@ function App() {
   const viewedRace = page.kind === 'race' ? races?.find(item => item.id === page.id) : undefined
   const mountedRace = activeRace ?? viewedRace
   const blockUpdate = !records || !races || Boolean(listError || raceError || activeRace)
-    || writing || generating || exporting || registerDirty || restoreDirty || rewardDirty || Array.from(drafts.values()).some(draft => draft.dirty)
+    || writing || generating || exporting || registerDirty || restoreDirty || rewardDirty || goalDirty || Array.from(drafts.values()).some(draft => draft.dirty)
 
   async function update(worker: ServiceWorker) {
     if (blockUpdate || updatePending.current || writePending.current || pendingCandidates.current || exportLock.current) return
@@ -284,6 +332,8 @@ function App() {
           </div>
           <button type="button" disabled={writing} onClick={() => navigate({ kind: 'rewards' })}>내 보상</button>
         </section>
+        <GoalHome data={goals} today={today} writing={writing} goalsError={goalsError}
+          onList={() => navigate({ kind: 'goals' })} onDetail={openGoal} onCheck={checkGoal} />
         {raceError && <p role="alert" className="error">{raceError}</p>}
         {activeRace && <section className="panel">
           <p>{activeRace.plan.problemSet.title} · {opponentName(raceNameKey(activeRace))} · {raceLabels[activeRace.status]}</p>
@@ -302,6 +352,16 @@ function App() {
             <p className="expected"><strong>기본 예상 시간</strong> {formatDuration(record.defaultExpectedSeconds)}</p>
           </li>)}</ul>}
       </>}
+      <div hidden={page.kind !== 'goals' && page.kind !== 'goal'}>
+        <GoalScreen data={goals} today={today} writing={writing} goalsError={goalsError}
+          goalId={page.kind === 'goal' ? page.id : undefined} onDetail={openGoal} onCheck={checkGoal}
+          onCreate={async (title, input, previewDate) => {
+            const goal = await writeGoal(() => repository.createGoal(title, input, previewDate))
+            if (navigation.current.current.kind === 'goals') openGoal(goal.id)
+          }}
+          onEdit={(goal, input, previewDate) => writeGoal(() => repository.editGoalSchedule(goal, input, previewDate))}
+          onArchive={goal => writeGoal(() => repository.archiveGoal(goal))} onHome={goHome} onDirty={setGoalDirty} />
+      </div>
       <div hidden={page.kind !== 'rewards'}>
         <Rewards repository={repository} summary={rewardError ? undefined : rewards} loadError={rewardError} writing={writing}
           beginWrite={beginWrite} endWrite={endWrite} refresh={refreshRewards} onDirty={setRewardDirty} />

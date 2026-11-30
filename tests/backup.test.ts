@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest'
+import type { GoalData } from '../src/domain/goals'
 import fixture from './fixtures/stage1-algebra-backup.json'
 import { sample } from '../src/features/sample'
 import { MAX_BACKUP_BYTES, parseBackup, validateBackup } from '../src/validation/backup'
@@ -10,7 +11,7 @@ test('accepts the original export from stage 1', () => {
 
 test.each([
   [{ appIdentifier: 'another-app' }, 'appIdentifier'],
-  [{ backupFormatVersion: 5 }, 'backupFormatVersion'],
+  [{ backupFormatVersion: 6 }, 'backupFormatVersion'],
   [{ databaseSchemaVersion: 2 }, 'databaseSchemaVersion'],
   [{ exportedAt: '2026-02-30T00:00:00.000Z' }, 'exportedAt'],
   [{ data: undefined }, 'data'],
@@ -54,4 +55,53 @@ test('rejects bad settings and extra data even when settings are not requested',
   expect(() => validateBackup(backup)).toThrow('data.appSettings[0]')
   expect(() => validateBackup({ ...fixture, data: { ...fixture.data, raceSessions: [] } })).toThrow('지원하지 않는 필드')
   expect(() => validateBackup({ ...fixture, data: { ...fixture.data, appSettings: [] } })).toThrow('data.appSettings[0]')
+})
+
+const firstDay = Date.parse('2026-02-01T12:00:00+09:00')
+const editDay = Date.parse('2026-02-02T12:00:00+09:00')
+const goalData: GoalData = {
+  goals: [{ id: 'morning-study', title: '아침 공부', startDate: '2026-02-01', endDate: '2026-02-06',
+    timeZone: 'Asia/Seoul', weekdays: [4], addedDates: [], excludedDates: [], scheduledDates: ['2026-02-01', '2026-02-04'], opponentName: '참새',
+    status: 'active', ruleVersion: 1, createdAt: firstDay, updatedAt: editDay, revision: 1 }],
+  goalChecks: [{ goalId: 'morning-study', date: '2026-02-01', completed: true, updatedAt: firstDay }],
+  goalScheduleChanges: [{ id: 'edit-1', goalId: 'morning-study', effectiveDate: '2026-02-02',
+    previousDates: ['2026-02-01', '2026-02-06'], nextDates: ['2026-02-01', '2026-02-04'], updatedAt: editDay }],
+}
+
+function goalsEnvelope(data: GoalData) {
+  return {
+    ...fixture,
+    backupFormatVersion: 5,
+    databaseSchemaVersion: 5,
+    scope: { ...fixture.scope,
+      stores: [...fixture.scope.stores, 'raceSessions', 'opponentCandidates', 'rewards',
+        'goals', 'goalChecks', 'goalScheduleChanges'],
+      raceSessionCount: 0, opponentCandidateCount: 0, rewardRecordCount: 0,
+      goalCount: data.goals.length, goalCheckCount: data.goalChecks.length,
+      goalScheduleChangeCount: data.goalScheduleChanges.length },
+    data: { ...fixture.data, raceSessions: [], opponentCandidates: [], rewards: [], ...data },
+  }
+}
+
+test('accepts long-term goals, check history and future schedule changes in a v5 backup', () => {
+  const backup = goalsEnvelope(goalData)
+  const contents = new TextEncoder().encode(JSON.stringify(backup)).buffer
+  expect(parseBackup(contents).envelope).toEqual(backup)
+  expect(() => validateBackup({ ...backup, scope: { ...backup.scope, goalCheckCount: 0 } })).toThrow('scope')
+})
+
+test.each<[string, (data: GoalData) => void]>([
+  ['invalid goal date', data => { data.goals[0].startDate = '2026-02-30' }],
+  ['invalid time zone', data => { Object.assign(data.goals[0], { timeZone: 'UTC' }) }],
+  ['duplicate goal ID', data => { data.goals.push(structuredClone(data.goals[0])) }],
+  ['duplicate scheduled date', data => { data.goals[0].scheduledDates.push('2026-02-04') }],
+  ['duplicate compound check key', data => { data.goalChecks.push({ ...data.goalChecks[0], completed: false }) }],
+  ['orphan check', data => { data.goalChecks[0].goalId = 'missing' }],
+  ['check on a rest day', data => { data.goalChecks[0].date = '2026-02-02' }],
+  ['orphan schedule change', data => { data.goalScheduleChanges[0].goalId = 'missing' }],
+  ['schedule change modifying a protected date', data => { data.goalScheduleChanges[0].previousDates.shift() }],
+])('rejects a v5 backup with %s', (_case, corrupt) => {
+  const data = structuredClone(goalData)
+  corrupt(data)
+  expect(() => validateBackup(goalsEnvelope(data))).toThrow(/data\.(?:goals|goalChecks|goalScheduleChanges)/)
 })

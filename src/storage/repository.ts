@@ -12,6 +12,8 @@ import { validateBackup } from '../validation/backup'
 import { REWARDS, rewardBalance, victoryCredit } from '../domain/rewards'
 import { validRewards } from '../validation/rewards'
 import { rewardRepository, type RewardRepository } from './rewards'
+import { createGoalStores, GOALS, GOAL_CHANGES, GOAL_CHECKS, GOAL_STORES, goalRepository, readGoalData, type GoalRepository } from './goals'
+import { validGoalData } from '../validation/goals'
 import { validProblem, validSettings } from '../validation/records'
 
 export const DB_NAME = APP_IDENTIFIER
@@ -43,7 +45,7 @@ export function storageMessage(error: unknown) {
   }
 }
 
-const BACKUP_STORES = [PROBLEMS, SETTINGS, RACES, CANDIDATES, REWARDS]
+const BACKUP_STORES = [PROBLEMS, SETTINGS, RACES, CANDIDATES, REWARDS, ...GOAL_STORES]
 
 async function withBackupData<T>(db: IDBDatabase, mode: IDBTransactionMode,
   useData: (data: BackupData, transaction: IDBTransaction) => T): Promise<T> {
@@ -53,7 +55,8 @@ async function withBackupData<T>(db: IDBDatabase, mode: IDBTransactionMode,
   const races = transaction.objectStore(RACES).getAll()
   const candidates = transaction.objectStore(CANDIDATES).getAll()
   const rewardRecords = transaction.objectStore(REWARDS).getAll()
-  return afterRead(transaction, rewardRecords, () => {
+  const goals = readGoalData(transaction)
+  return afterRead(transaction, goals.lastRequest, () => {
     const problemSets: unknown[] = problems.result
     const appSettings: unknown[] = settings.result
     const raceSessions: unknown[] = races.result
@@ -64,7 +67,7 @@ async function withBackupData<T>(db: IDBDatabase, mode: IDBTransactionMode,
     }
     const rewards: unknown = rewardRecords.result
     if (!validRewards(rewards, raceSessions)) throw new DOMException('Invalid reward records', 'DataValidationError')
-    return useData({ problemSets, appSettings, raceSessions, opponentCandidates, rewards }, transaction)
+    return useData({ problemSets, appSettings, raceSessions, opponentCandidates, rewards, ...goals.data() }, transaction)
   })
 }
 
@@ -91,6 +94,7 @@ function migrate(db: IDBDatabase, transaction: IDBTransaction, oldVersion: numbe
       cursor.continue()
     }
   }
+  if (oldVersion < 5) createGoalStores(db)
 }
 
 // A persisted UUID uses Web Crypto even on an HTTP origin with getRandomValues only.
@@ -104,7 +108,7 @@ function createId() {
     hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
-export function createRepository(factory?: IDBFactory, now = Date.now): Repository & RestoreRepository & RaceRepository & CandidateRepository & RewardRepository {
+export function createRepository(factory?: IDBFactory, now = Date.now): Repository & RestoreRepository & RaceRepository & CandidateRepository & RewardRepository & GoalRepository {
   let connection: Promise<IDBDatabase> | undefined
 
   function open() {
@@ -156,6 +160,7 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
     ...raceRepository(open, createId, now),
     ...candidateRepository(open, createId, now),
     ...rewardRepository(open, createId, now),
+    ...goalRepository(open, createId, now),
     async list() {
       const db = await open()
       const transaction = db.transaction(PROBLEMS, 'readonly')
@@ -180,7 +185,8 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
       return withBackupData(await open(), 'readonly', data => ({
         appIdentifier: APP_IDENTIFIER, appVersion: APP_VERSION, backupFormatVersion: BACKUP_VERSION,
         databaseSchemaVersion: DATABASE_VERSION, exportedAt: new Date().toISOString(),
-        scope: { stores: [...BACKUP_STORES], problemSetCount: data.problemSets.length, appSettingsCount: data.appSettings.length, raceSessionCount: data.raceSessions!.length, opponentCandidateCount: data.opponentCandidates!.length, rewardRecordCount: data.rewards!.length },
+        scope: { stores: [...BACKUP_STORES], problemSetCount: data.problemSets.length, appSettingsCount: data.appSettings.length, raceSessionCount: data.raceSessions!.length, opponentCandidateCount: data.opponentCandidates!.length, rewardRecordCount: data.rewards!.length,
+          goalCount: data.goals!.length, goalCheckCount: data.goalChecks!.length, goalScheduleChangeCount: data.goalScheduleChanges!.length },
         data,
       }))
     },
@@ -222,6 +228,15 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
         }
         const rewards = transaction.objectStore(REWARDS)
         for (const record of rewardAdditions) rewards.add(record)
+        const mergedGoals = {
+          goals: [...data.goals!, ...current.goalAdditions],
+          goalChecks: [...data.goalChecks!, ...current.goalCheckAdditions],
+          goalScheduleChanges: [...data.goalScheduleChanges!, ...current.goalScheduleChangeAdditions],
+        }
+        if (!validGoalData(mergedGoals)) throw new Error('장기 목표와 일정 기록이 맞지 않습니다. 현재 데이터를 유지했습니다.')
+        for (const goal of current.goalAdditions) transaction.objectStore(GOALS).add(goal)
+        for (const check of current.goalCheckAdditions) transaction.objectStore(GOAL_CHECKS).add(check)
+        for (const change of current.goalScheduleChangeAdditions) transaction.objectStore(GOAL_CHANGES).add(change)
         const candidates = transaction.objectStore(CANDIDATES)
         for (const candidate of current.candidateAdditions) candidates.add(candidate)
         const races = transaction.objectStore(RACES)
@@ -241,6 +256,8 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
           identical: current.identicalCount, kept: current.conflicts.length - replacements.length,
           settingsChanged, completedAt: '',
           rewards: { added: rewardAdditions.length, kept: current.rewardKept },
+          goals: { added: current.goalAdditions.length + current.goalCheckAdditions.length + current.goalScheduleChangeAdditions.length,
+            kept: current.goalKept },
           candidates: { added: current.candidateAdditions.length, identical: current.candidateIdentical,
             kept: current.candidateKept },
           races: { added: current.raceAdditions.length, replaced: raceReplacements.length,

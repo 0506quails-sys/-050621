@@ -92,7 +92,7 @@ test('candidate choices survive navigation and expected time is kept without cha
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: '백업 내보내기' }).tap()
   const data = JSON.parse(await readFile(await (await download).path(), 'utf8'))
-  expect(Object.keys(data.data).sort()).toEqual(['appSettings', 'opponentCandidates', 'problemSets', 'raceSessions', 'rewards'])
+  expect(Object.keys(data.data).sort()).toEqual(['appSettings', 'goalChecks', 'goalScheduleChanges', 'goals', 'opponentCandidates', 'problemSets', 'raceSessions', 'rewards'])
   expect(data.data.problemSets[0].defaultExpectedSeconds).toBe(492)
 })
 

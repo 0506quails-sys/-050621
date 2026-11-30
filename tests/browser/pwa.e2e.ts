@@ -197,6 +197,13 @@ test('explicit update protects tabs, active races and drafts, preserves plans an
   await button(page, '복원 취소').click()
   await button(page, '뒤로').click()
 
+  await button(page, '장기 목표 경쟁').click()
+  await button(page, '새 목표').click()
+  await page.getByLabel('목표명').fill('다음 주 연습 계획')
+  await expect(apply).toBeDisabled()
+  await button(page, '취소').click()
+  await button(page, '홈으로').click()
+
   await button(page, '새 문제 세트').click()
   await page.getByLabel('JSON 붙여넣기').fill(sample)
   await expect(apply).toBeDisabled()

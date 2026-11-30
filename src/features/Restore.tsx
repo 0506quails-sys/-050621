@@ -189,6 +189,11 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
         <p>새 보상 항목과 포인트 내역 {plan.rewardAdditions.length}개 · 현재 보상 설정 유지 {plan.rewardKept}개</p>
         {plan.rewardConflict && <p role="alert" className="error">같은 교환 ID에 서로 다른 내역이 있어 이 백업을 복원할 수 없습니다.</p>}
       </>}
+      {Boolean(plan.backup.envelope.data.goals?.length) && <>
+        <h3>장기 목표</h3>
+        <p>목표 {plan.goalAdditions.length}개 · 체크 {plan.goalCheckAdditions.length}개 · 일정 이력 {plan.goalScheduleChangeAdditions.length}개 추가</p>
+        {plan.goalKept > 0 && <p>충돌 {plan.goalKept}개 · 현재 목표와 기록을 유지합니다.</p>}
+      </>}
       <label className="restore-check">
         <input type="checkbox" checked={applySettings} disabled={busy || confirming}
           onChange={event => setApplySettings(event.target.checked)} />
@@ -222,6 +227,8 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
         <p>상대 후보 · 추가 {result.candidates.added}개 · 동일 {result.candidates.identical}개 · 유지 {result.candidates.kept}개</p>}
       {result.rewards && result.rewards.added + result.rewards.kept > 0 &&
         <p>보상과 포인트 · 추가 {result.rewards.added}개 · 현재 보상 설정 유지 {result.rewards.kept}개</p>}
+      {result.goals && result.goals.added + result.goals.kept + (result.goals.checksAdded ?? 0) + (result.goals.scheduleChangesAdded ?? 0) > 0 &&
+        <p>장기 목표 {result.goals.added}개 · 체크 {result.goals.checksAdded ?? 0}개 · 일정 이력 {result.goals.scheduleChangesAdded ?? 0}개 추가 · 충돌 {result.goals.kept}개 유지</p>}
       <p>{result.settingsChanged ? '백업의 설정을 적용했습니다.' : '현재 설정을 유지했습니다.'}</p>
       <p>완료 시각 <time dateTime={result.completedAt}>{localTime(result.completedAt)}</time></p>
     </section>}

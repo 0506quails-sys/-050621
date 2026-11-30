@@ -1,0 +1,143 @@
+export const GOAL_TIME_ZONE = 'Asia/Seoul'
+export const GOAL_RULE_VERSION = 1
+export const GOAL_MAX_DAYS = 5 * 366
+const DAY_MS = 86_400_000
+
+export interface Goal extends GoalScheduleInput {
+  id: string
+  title: string
+  timeZone: typeof GOAL_TIME_ZONE
+  scheduledDates: string[]
+  opponentName: string
+  status: 'active' | 'archived'
+  ruleVersion: typeof GOAL_RULE_VERSION
+  createdAt: number
+  updatedAt: number
+  revision: number
+  archivedOn?: string
+}
+
+export interface GoalCheck {
+  goalId: string
+  date: string
+  completed: boolean
+  updatedAt: number
+}
+
+export interface GoalScheduleChange {
+  id: string
+  goalId: string
+  effectiveDate: string
+  previousDates: string[]
+  nextDates: string[]
+  updatedAt: number
+}
+
+export interface GoalData {
+  goals: Goal[]
+  goalChecks: GoalCheck[]
+  goalScheduleChanges: GoalScheduleChange[]
+}
+
+export interface GoalScheduleInput {
+  startDate: string
+  endDate: string
+  weekdays: number[]
+  addedDates: string[]
+  excludedDates: string[]
+}
+
+const seoulDate = new Intl.DateTimeFormat('en-US', {
+  timeZone: GOAL_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+})
+
+export function goalDate(now = Date.now()): string {
+  const fields = Object.fromEntries(seoulDate.formatToParts(now).map(({ type, value }) => [type, value]))
+  return `${fields.year.padStart(4, '0')}-${fields.month}-${fields.day}`
+}
+
+const dayStart = (date: string) => Date.parse(`${date}T00:00:00.000Z`)
+const isoDay = (instant: number) => new Date(instant).toISOString().slice(0, 10)
+
+export function isGoalDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false
+  const instant = dayStart(value)
+  return Number.isFinite(instant) && isoDay(instant) === value
+}
+
+export function addDays(date: string, days: number): string {
+  return isoDay(dayStart(date) + days * DAY_MS)
+}
+
+export function goalWeekday(date: string): number {
+  return new Date(dayStart(date)).getUTCDay()
+}
+
+export function scheduleDates(input: GoalScheduleInput): string[] {
+  const { startDate, endDate, weekdays, addedDates, excludedDates } = input
+  if (!isGoalDate(startDate) || !isGoalDate(endDate) || startDate > endDate) {
+    throw new Error('시작일과 종료일을 올바르게 입력하세요.')
+  }
+  const days = (dayStart(endDate) - dayStart(startDate)) / DAY_MS + 1
+  if (days > GOAL_MAX_DAYS) throw new Error(`목표 기간은 ${GOAL_MAX_DAYS}일 이내로 입력하세요.`)
+  if (weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)) {
+    throw new Error('반복 요일을 확인하세요.')
+  }
+  if ([...addedDates, ...excludedDates].some(date => !isGoalDate(date) || date < startDate || date > endDate)) {
+    throw new Error('추가하거나 제외할 날짜는 목표 기간 안에 있어야 합니다.')
+  }
+  const repeated = new Set(weekdays)
+  const added = new Set(addedDates)
+  const excluded = new Set(excludedDates)
+  const scheduled: string[] = []
+  for (let offset = 0; offset < days; offset++) {
+    const date = addDays(startDate, offset)
+    if ((repeated.has(goalWeekday(date)) || added.has(date)) && !excluded.has(date)) scheduled.push(date)
+  }
+  return scheduled
+}
+
+export function editedSchedule(goal: Goal, input: GoalScheduleInput, today: string): string[] {
+  if (goal.status === 'archived') throw new Error('보관한 목표의 일정은 수정할 수 없습니다.')
+  if (input.startDate !== goal.startDate && (goal.startDate <= today || input.startDate <= today)) {
+    throw new Error('오늘과 과거의 시작일은 변경할 수 없습니다.')
+  }
+  const lockedDates = goal.scheduledDates.filter(date => date <= today)
+  if (input.endDate < today) throw new Error('종료일은 오늘 이후로 정하세요.')
+  const dates = [...lockedDates, ...scheduleDates(input).filter(date => date > today)]
+  if (!dates.length) throw new Error('실천 예정일을 하나 이상 선택하세요.')
+  return dates
+}
+
+function evaluationDate(goal: Goal, today: string): string {
+  return goal.archivedOn && goal.archivedOn < today ? goal.archivedOn : today
+}
+
+export function goalMetrics(goal: Goal, checks: readonly GoalCheck[], today: string) {
+  const day = evaluationDate(goal, today)
+  const completed = new Set(checks.filter(check => check.goalId === goal.id && check.completed).map(check => check.date))
+  const endedDates = goal.scheduledDates.filter(date => date < day)
+  const ended = endedDates.length
+  const total = goal.scheduledDates.length
+  const doneToday = Number(goal.scheduledDates.includes(day) && completed.has(day))
+  const finished = endedDates.filter(date => completed.has(date)).length + doneToday
+  const counted = ended + doneToday
+  const monday = addDays(day, -((goalWeekday(day) + 6) % 7))
+  let streak = doneToday
+  for (let i = endedDates.length - 1; i >= 0 && completed.has(endedDates[i]); i--) streak++
+  return {
+    ended, total, progress: total === 0 ? 0 : 100 * ended / total,
+    score: counted === 0 ? null : 100 * finished / counted,
+    weekCompleted: goal.scheduledDates.filter(date => date >= monday && date <= day && completed.has(date)).length,
+    streak,
+  }
+}
+
+export function goalDayStatus(goal: Goal, checks: readonly GoalCheck[], date: string, today: string) {
+  if (!goal.scheduledDates.includes(date)) return '쉬는 날'
+  const day = evaluationDate(goal, today)
+  if (date <= day && checks.some(check => check.goalId === goal.id && check.date === date && check.completed)) return '완료'
+  if (date < day) return '미실천'
+  if (date === day && day === today && goal.status === 'active') return '오늘 예정'
+  return '미래 예정'
+}
