@@ -59,6 +59,13 @@ export function isActive(status: RaceStatus) {
   return status !== 'completed' && status !== 'cancelled'
 }
 
+export function learningRecords(subject: string, sessions: readonly RaceSession[]) {
+  const matches = sessions.filter(session => session.status === 'completed' && session.result && session.wrong &&
+    !session.testRecord && session.clock.events.length === 0 && session.plan.problemSet.subject === subject &&
+    Number.isFinite(session.userElapsedSeconds) && session.userElapsedSeconds! >= 0)
+  return new Map(matches.map(session => [session.id, session]))
+}
+
 export function elapsedSeconds(startedAt: number, now: number) {
   return (now - startedAt) / 1000
 }

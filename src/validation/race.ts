@@ -4,8 +4,9 @@ import { sameStoredValue } from '../domain/backup'
 import { isActive, MAX_CLOCK_EVENTS, MAX_DRAFT_LENGTH, parseWrong, RACE_VERSION, SCORE_VERSION, scoreRace,
   type RaceSession, type RaceStatus } from '../domain/race'
 import { PRNG_VERSION } from '../domain/random'
-import { SIMULATION_VERSION, simulationSettingsFor, validateSimulationSettings, type SimulationPlan } from '../domain/simulation'
-import { DIFFICULTIES, PERSONALIZATION_POLICY, type AppSettings } from '../domain/settings'
+import { baseTimeFor, SIMULATION_VERSION, simulationSettingsFor, validateSimulationSettings, type SimulationPlan } from '../domain/simulation'
+import { roundRecommendedSeconds } from '../domain/timeRecommendation'
+import { DIFFICULTIES, TIME_RECOMMENDATION_POLICY as recommendationPolicy, PERSONALIZATION_POLICY, type AppSettings } from '../domain/settings'
 import { isObject } from './input'
 import { validProblem, validSettings } from './records'
 
@@ -46,16 +47,35 @@ function validModel(value: unknown, subject: string): value is PersonalizationMo
     model.fallback === undefined && 하 <= 2 * 중 && 2 * 중 <= 4 * 상
 }
 
+function validTimeSelection(value: unknown, expected: number) {
+  if (!isObject(value) || !keys(value, ['source', 'recommendation']) ||
+    (value.source !== 'manual' && value.source !== 'recommended')) return false
+  const recommendation = value.recommendation
+  if (recommendation === undefined) return value.source === 'manual'
+  return isObject(recommendation) && keys(recommendation, ['version', 'sampleCount', 'rawSeconds', 'seconds', 'missingDifficulties']) &&
+    recommendation.version === recommendationPolicy.version &&
+    typeof recommendation.sampleCount === 'number' && Number.isSafeInteger(recommendation.sampleCount) &&
+    recommendation.sampleCount >= recommendationPolicy.minimumSamples && recommendation.sampleCount <= recommendationPolicy.maximumSamples &&
+    typeof recommendation.rawSeconds === 'number' && Number.isFinite(recommendation.rawSeconds) && recommendation.rawSeconds >= 0 &&
+    Number.isSafeInteger(recommendation.seconds) && recommendation.seconds === roundRecommendedSeconds(recommendation.rawSeconds) &&
+    (value.source === 'manual' || recommendation.seconds === expected) &&
+    Array.isArray(recommendation.missingDifficulties) &&
+    recommendation.missingDifficulties.every(level => DIFFICULTIES.includes(level)) &&
+    new Set(recommendation.missingDifficulties).size === recommendation.missingDifficulties.length
+}
+
 function validPlan(value: unknown, snapshot: AppSettings): value is SimulationPlan {
   if (!isObject(value) || !keys(value, ['problemSet', 'settings', 'ability', 'expectedSeconds', 'seed',
-    'algorithmVersion', 'prngVersion', 'condition', 'questions', 'totalSeconds', 'wrongCount', 'personalization']) ||
-    (value.algorithmVersion !== 1 && value.algorithmVersion !== SIMULATION_VERSION) || value.prngVersion !== PRNG_VERSION ||
+    'algorithmVersion', 'prngVersion', 'condition', 'questions', 'totalSeconds', 'wrongCount', 'personalization', 'timeSelection']) ||
+    (value.algorithmVersion !== 1 && value.algorithmVersion !== 2 && value.algorithmVersion !== SIMULATION_VERSION) || value.prngVersion !== PRNG_VERSION ||
     typeof value.seed !== 'number' || !Number.isInteger(value.seed) || value.seed < 0 || value.seed > 0xffff_ffff ||
     !validProblem(value.problemSet) || typeof value.expectedSeconds !== 'number' ||
     !Number.isSafeInteger(value.expectedSeconds) || value.expectedSeconds <= 0 ||
     !isObject(value.settings) || !isObject(value.ability) || !Array.isArray(value.questions)) return false
   const plan = value as unknown as SimulationPlan
   try { validateSimulationSettings(plan.settings) } catch { return false }
+  if (plan.algorithmVersion === SIMULATION_VERSION ? !validTimeSelection(plan.timeSelection, plan.expectedSeconds) :
+    plan.timeSelection !== undefined) return false
   const profile = plan.personalization
   if (plan.algorithmVersion === 1 ? profile !== undefined :
     !isObject(profile) || !keys(profile, ['enabled', 'model']) || profile.enabled !== (snapshot.personalizationEnabled ?? true) ||
@@ -66,14 +86,15 @@ function validPlan(value: unknown, snapshot: AppSettings): value is SimulationPl
     DIFFICULTIES.some(level => plan.ability[level] !== (profile?.enabled ?
       profile.model.accuracy[level].probability : plan.settings.difficulty[level].correctProbability)) ||
     plan.questions.length !== plan.problemSet.questions.length) return false
-  const weight = plan.problemSet.questions.reduce((sum, q) => sum + plan.settings.difficulty[q.difficulty].timeWeight, 0)
+  let baseTime: ReturnType<typeof baseTimeFor>
+  try { baseTime = baseTimeFor(plan.problemSet, plan.expectedSeconds, plan.settings, profile, plan.timeSelection?.source) }
+  catch { return false }
   let cursor = 0
   let wrong = 0
   for (const [index, q] of plan.questions.entries()) {
     const original = plan.problemSet.questions[index]
     const rule = plan.settings.difficulty[original.difficulty]
-    const factor = profile?.enabled ? profile.model.timeFactors[original.difficulty] : 1
-    const base = (plan.expectedSeconds / weight) * rule.timeWeight * factor
+    const base = baseTime(original.difficulty)
     if (!isObject(q) || !keys(q, ['number', 'difficulty', 'baseSeconds', 'variation', 'solvingSeconds', 'stallSeconds',
       'correctProbability', 'correct', 'actions', 'completedAtSeconds']) ||
       q.number !== original.number || q.difficulty !== original.difficulty || q.baseSeconds !== base ||
@@ -115,7 +136,7 @@ export function validRace(value: unknown): value is RaceSession {
   if ((race.testRecord !== undefined && race.testRecord !== true) ||
     (race.recordVersion === 1 ? race.candidateId !== undefined || race.opponentPlanExposed !== undefined || race.plan.algorithmVersion !== 1 :
       typeof race.candidateId !== 'string' || !race.candidateId.trim() ||
-      typeof race.opponentPlanExposed !== 'boolean' || race.plan.algorithmVersion !== SIMULATION_VERSION)) return false
+      typeof race.opponentPlanExposed !== 'boolean' || race.plan.algorithmVersion === 1)) return false
   const active = isActive(race.status)
   const timed = ['running', 'grading', 'waiting', 'completed'].includes(race.status)
   const userDone = ['grading', 'waiting', 'completed'].includes(race.status)
@@ -152,5 +173,5 @@ export function validCandidate(value: unknown): value is OpponentCandidate {
   return isObject(value) && keys(value, ['id', 'recordVersion', 'createdAt', 'plan', 'settingsSnapshot']) &&
     value.recordVersion === 1 && typeof value.id === 'string' && Boolean(value.id.trim()) && time(value.createdAt) &&
     validSettings(value.settingsSnapshot) && validPlan(value.plan, value.settingsSnapshot) &&
-    value.plan.algorithmVersion === SIMULATION_VERSION
+    value.plan.algorithmVersion !== 1
 }

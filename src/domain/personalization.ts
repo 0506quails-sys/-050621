@@ -1,4 +1,4 @@
-import type { RaceSession } from './race'
+import { learningRecords, type RaceSession } from './race'
 import { DIFFICULTIES, INITIAL_SETTINGS, PERSONALIZATION_POLICY as policy, type Difficulty } from './settings'
 
 export interface PersonalizationModel {
@@ -122,12 +122,9 @@ export function buildPersonalization(subject: string, sessions: readonly RaceSes
   const accuracy = Object.fromEntries(DIFFICULTIES.map(level => [level, {
     correct: 0, questions: 0, probability: INITIAL_SETTINGS.difficulty[level].correctProbability,
   }])) as PersonalizationModel['accuracy']
-  const byId = new Map<string, RaceSession>()
-  for (const session of sessions) {
-    const ratio = (session.userElapsedSeconds ?? NaN) / session.plan.expectedSeconds
-    if (session.status === 'completed' && session.wrong && !session.testRecord &&
-      session.clock.events.length === 0 && session.plan.problemSet.subject === subject &&
-      Number.isFinite(ratio) && ratio >= 0) byId.set(session.id, session)
+  const byId = learningRecords(subject, sessions)
+  for (const [id, session] of byId) {
+    if (!Number.isFinite(session.userElapsedSeconds! / session.plan.expectedSeconds)) byId.delete(id)
   }
   const evidence = [...byId.keys()].sort()
   const rows = evidence.map(id => {

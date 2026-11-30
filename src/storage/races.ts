@@ -1,4 +1,5 @@
 import { sameStoredValue } from '../domain/backup'
+import type { TimeSource } from '../domain/timeRecommendation'
 import { CANDIDATES } from './candidates'
 import { RACE_VERSION, SCORE_VERSION, transitionRace, type ClockSignal, type RaceAction, type RaceSession } from '../domain/race'
 import { REWARDS, victoryCredit } from '../domain/rewards'
@@ -20,7 +21,7 @@ export class RaceActiveError extends Error {
 export interface RaceRepository {
   races(): Promise<RaceSession[]>
   race(id: string): Promise<RaceSession | undefined>
-  prepareRace(candidateId: string, problemId: string, expected: number): Promise<RaceSession>
+  prepareRace(candidateId: string, problemId: string, expected: number, source?: TimeSource): Promise<RaceSession>
   updateRace(id: string, revision: number, action: RaceAction, at?: number, signal?: ClockSignal): Promise<RaceSession>
 }
 
@@ -45,7 +46,7 @@ export function raceRepository(open: () => Promise<IDBDatabase>, createId: () =>
       const request = transaction.objectStore(RACES).get(id)
       return afterRead(transaction, request, () => request.result === undefined ? undefined : readRace(request.result))
     },
-    async prepareRace(candidateId, problemId, expected) {
+    async prepareRace(candidateId, problemId, expected, source) {
       if (!Number.isSafeInteger(expected) || expected <= 0) throw new Error('전체 예상 시간을 확인하세요.')
       const transaction = (await open()).transaction([RACES, 'problemSets', CANDIDATES], 'readwrite')
       const store = transaction.objectStore(RACES)
@@ -56,8 +57,9 @@ export function raceRepository(open: () => Promise<IDBDatabase>, createId: () =>
         if (active.result !== undefined) throw new RaceActiveError()
         const selected = candidate.result
         if (!validProblem(problem.result) || !validCandidate(selected) ||
-            !sameStoredValue(selected.plan.problemSet, problem.result) || selected.plan.expectedSeconds !== expected) {
-          throw new Error('문제 또는 예상 시간이 후보 생성 때와 다릅니다. 후보를 다시 생성하세요.')
+            !sameStoredValue(selected.plan.problemSet, problem.result) || selected.plan.expectedSeconds !== expected ||
+            (source !== undefined && source !== (selected.plan.timeSelection?.source ?? 'unknown'))) {
+          throw new Error('문제, 예상 시간 또는 입력 방식이 후보 생성 때와 다릅니다. 후보를 다시 생성하세요.')
         }
         const { plan, settingsSnapshot } = selected
         const preparedAt = now()

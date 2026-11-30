@@ -221,6 +221,8 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
     {race.status === 'prepared' ? <section className="panel">
       <h2>경쟁 계획 저장 완료</h2>
       <p>예상 시간 {formatDuration(race.plan.expectedSeconds)} · 총 {race.plan.questions.length}문제</p>
+      <p className="muted">{race.plan.timeSelection?.source === 'recommended' ? '기록 기반 추천 시간' :
+        race.plan.timeSelection?.source === 'manual' ? '직접 입력 시간' : '시간 출처 미상'}</p>
       {race.candidateId && <p>선택한 상대와 경쟁을 시작합니다.</p>}
       <p>시작 후에는 화면을 닫아도 시간이 흐릅니다.</p>
       <RewardGoal summary={rewards} />

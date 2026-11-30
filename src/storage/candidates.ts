@@ -1,5 +1,6 @@
 import { candidateRequests, type OpponentCandidate } from '../domain/candidates'
 import { buildPersonalization } from '../domain/personalization'
+import { recommendTime, type TimeSelection } from '../domain/timeRecommendation'
 import { SETTINGS_ID } from '../domain/settings'
 import { simulateOpponent, SIMULATION_VERSION, simulationSettingsFor } from '../domain/simulation'
 import { validCandidate, validRace } from '../validation/race'
@@ -17,7 +18,7 @@ function newestFirst(a: OpponentCandidate, b: OpponentCandidate) {
 
 export interface CandidateRepository {
   candidates(): Promise<OpponentCandidate[]>
-  generateCandidates(problemId: string, expected: number): Promise<OpponentCandidate[]>
+  generateCandidates(problemId: string, expected: number, source?: TimeSelection['source']): Promise<OpponentCandidate[]>
   personalizationEnabled(): Promise<boolean>
   setPersonalization(enabled: boolean): Promise<void>
 }
@@ -35,7 +36,7 @@ export function candidateRepository(open: () => Promise<IDBDatabase>, createId: 
         return items.sort(newestFirst)
       })
     },
-    async generateCandidates(problemId, expected) {
+    async generateCandidates(problemId, expected, source = 'manual') {
       if (!Number.isSafeInteger(expected) || expected <= 0) throw new Error('전체 예상 시간을 확인하세요.')
       const isLatest = startRequest(problemId)
       try { replacements.get(problemId)?.abort() } catch { /* The earlier replacement already finished. */ }
@@ -56,6 +57,13 @@ export function candidateRepository(open: () => Promise<IDBDatabase>, createId: 
             || !sessions.every(validRace) || !previous.every(validCandidate)) {
             throw new DOMException('Invalid simulation data', 'DataValidationError')
           }
+          const recommendation = recommendTime(problem.result, sessions)
+          if (source === 'recommended' && recommendation?.seconds !== expected) {
+            throw new Error('추천 시간이 바뀌었습니다. 최신 추천 시간을 다시 적용하세요.')
+          }
+          const timeSelection: TimeSelection = source === 'recommended' && recommendation
+            ? { source, recommendation }
+            : { source: 'manual', ...(recommendation ? { recommendation } : {}) }
           const snapshot = settings.result
           const personalization = { enabled: snapshot.personalizationEnabled ?? true,
             model: buildPersonalization(problem.result.subject, sessions) }
@@ -63,7 +71,7 @@ export function candidateRepository(open: () => Promise<IDBDatabase>, createId: 
           const seeds = crypto.getRandomValues(new Uint32Array(3))
           const generated = Array.from(seeds, seed => {
             const candidate: OpponentCandidate = { id: createId(), recordVersion: 1, createdAt: now(),
-              settingsSnapshot: snapshot, plan: simulateOpponent(problem.result, expected, seed, configuration, personalization) }
+              settingsSnapshot: snapshot, plan: simulateOpponent(problem.result, expected, seed, configuration, personalization, timeSelection) }
             if (!validCandidate(candidate)) throw new DOMException('Invalid candidate', 'DataValidationError')
             return candidate
           })

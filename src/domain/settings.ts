@@ -57,3 +57,12 @@ export const PERSONALIZATION_POLICY = {
   minTimeFactor: 0.5,
   maxTimeFactor: 2,
 }
+
+export const TIME_RECOMMENDATION_POLICY = {
+  version: 1,
+  minimumSamples: 3,
+  maximumSamples: 20,
+  roundUpSeconds: 30,
+  minimumSeconds: 30,
+  weights: { 하: 1, 중: 2, 상: 4 },
+}

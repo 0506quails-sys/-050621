@@ -1,3 +1,4 @@
+import type { TimeSelection, TimeSource } from './domain/timeRecommendation'
 import { useOpponentNames, raceNameKey } from './features/opponentNames'
 import { formatDuration, formatRecordDate, outcomeLabels, scoreNumber } from './features/presentation'
 import { candidateRequests, type OpponentCandidate } from './domain/candidates'
@@ -12,7 +13,7 @@ import { createRepository, storageMessage } from './storage/repository'
 import { Counts, ProblemInfo, QuestionTable } from './features/Problems'
 import { Register } from './features/Register'
 import { Restore } from './features/Restore'
-import { rememberSelection, Simulation, type SimulationDraft } from './features/Simulation'
+import { rememberManualTime, rememberSelection, Simulation, timeFields, type SimulationDraft } from './features/Simulation'
 import { useNavigation, type Route } from './navigation'
 import { PwaPanel } from './pwa/PwaPanel'
 import { applyWorker, startApp } from './pwa/lifecycle'
@@ -119,23 +120,20 @@ function App() {
     return () => { live = false; window.removeEventListener('focus', refresh) }
   }, [page, reload])
 
-  async function generateCandidates(id: string, expected: number) {
+  async function generateCandidates(id: string, expected: number, source: TimeSelection['source']) {
     if (writePending.current || updatePending.current) return
     const isLatest = startCandidateRequest.current(id)
     candidateGeneration.current++
     pendingCandidates.current++
     setGenerating(true)
     try {
-      const generated = await repository.generateCandidates(id, expected)
+      const generated = await repository.generateCandidates(id, expected, source)
       if (!isLatest() || generated.length === 0) return
       rememberSelection(id)
       setCandidates(previous => [...generated, ...(previous ?? []).filter(item => item.plan.problemSet.id !== id)])
-      const savedTime = { minutes: String(Math.floor(expected / 60)), seconds: String(expected % 60) }
-      setDrafts(previous => {
-        const time = previous.get(id) ?? savedTime
-        return new Map(previous).set(id, { minutes: time.minutes, seconds: time.seconds, savedTime,
-          dirty: time.minutes !== savedTime.minutes || time.seconds !== savedTime.seconds })
-      })
+      rememberManualTime(id)
+      const savedTime = timeFields(expected, source)
+      setDrafts(previous => new Map(previous).set(id, { ...savedTime, savedTime }))
     } catch (error) {
       if (isLatest()) throw error
     } finally {
@@ -161,10 +159,10 @@ function App() {
     })
   }
 
-  async function prepareRace(candidate: string, id: string, expected: number) {
+  async function prepareRace(candidate: string, id: string, expected: number, source: TimeSource) {
     if (!beginWrite()) return
     try {
-      const race = await repository.prepareRace(candidate, id, expected)
+      const race = await repository.prepareRace(candidate, id, expected, source)
       onRaceChanged(race)
       const current = navigation.current.current
       if (current.kind === 'simulation' && current.id === id) navigation.show({ kind: 'race', id: race.id })
@@ -344,15 +342,16 @@ function App() {
           <QuestionTable questions={record.questions} />
         </section>
       </>}
-      {page.kind === 'simulation' && candidateError && <p role="alert" className="error">{candidateError}</p>}
+      {page.kind === 'simulation' && (candidateError || raceError) &&
+        <p role="alert" className="error">{candidateError || raceError}</p>}
       {page.kind === 'simulation' && record && <Simulation key={record.id} record={record} draft={drafts.get(record.id)}
         opponentName={opponentName} candidates={candidates?.filter(item => item.plan.problemSet.id === record.id) ?? []}
-        races={races ?? []} enabled={personalization ?? true}
-        disabled={writing || !candidates || personalization === undefined || Boolean(candidateError)}
+        races={raceError ? undefined : races} enabled={personalization ?? true}
+        disabled={writing || !races || !candidates || personalization === undefined || Boolean(candidateError || raceError)}
         activeRace={Boolean(activeRace)} generating={generating}
         onChange={draft => setDrafts(previous => new Map(previous).set(record.id, draft))}
-        onGenerate={expected => generateCandidates(record.id, expected)}
-        onPrepare={(id, expected) => prepareRace(id, record.id, expected)}
+        onGenerate={(expected, source) => generateCandidates(record.id, expected, source)}
+        onPrepare={(id, expected, source) => prepareRace(id, record.id, expected, source)}
         onToggle={togglePersonalization}
         onResume={() => { if (activeRace) navigate({ kind: 'race', id: activeRace.id }) }} />}
       {page.kind === 'history' && <>

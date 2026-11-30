@@ -45,11 +45,13 @@ self.addEventListener('fetch', event => {
   }
   if (!files.has(url.href) && !isAsset(request)) return
   event.respondWith((async () => {
-    const current = await caches.match(request, { cacheName })
+    // A release contains one verified response per URL. Static hosts may vary on Origin,
+    // which differs between the install fetch and a module's crossorigin request.
+    const current = await caches.match(request, { cacheName, ignoreVary: true })
     if (current) return current
     for (const name of await caches.keys()) {
       if (name === cacheName || !name.startsWith(cachePrefix)) continue
-      const previous = await caches.match(request, { cacheName: name })
+      const previous = await caches.match(request, { cacheName: name, ignoreVary: true })
       if (previous) return previous
     }
     try {
