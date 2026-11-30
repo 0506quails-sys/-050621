@@ -1,11 +1,6 @@
+import { formatDuration } from './presentation'
 import { countDifficulties, type ProblemInput, type Question } from '../domain/problems'
 import { DIFFICULTIES } from '../domain/settings'
-
-export function duration(seconds: number) {
-  const minutes = Math.floor(seconds / 60)
-  const remainder = seconds - minutes * 60
-  return [minutes ? `${minutes}분` : '', remainder || !minutes ? `${remainder}초` : ''].filter(Boolean).join(' ')
-}
 
 export function Counts({ questions }: { questions: Question[] }) {
   const counts = countDifficulties(questions)
@@ -19,7 +14,7 @@ export function ProblemInfo({ data, total }: { data: ProblemInput; total?: numbe
     <p className="subject">{data.subject}</p>
     <h2>{data.title}</h2>
     <Counts questions={data.questions} />
-    {total !== undefined && <p className="expected"><strong>기본 예상 시간</strong> {duration(total)}</p>}
+    {total !== undefined && <p className="expected"><strong>기본 예상 시간</strong> {formatDuration(total)}</p>}
   </>
 }
 
@@ -30,7 +25,7 @@ export function QuestionTable({ questions }: { questions: Question[] }) {
     <tbody>{questions.map(question => <tr key={question.number}>
       <th scope="row">{question.number}</th><td><span className={`chip level-${question.difficulty}`}>{question.difficulty}</span></td>
       <td>{question.concepts.join(', ') || '—'}</td>
-      <td>{question.estimatedSeconds === undefined ? '—' : `${question.estimatedSeconds}초`}</td>
+      <td>{question.estimatedSeconds === undefined ? '—' : formatDuration(question.estimatedSeconds)}</td>
     </tr>)}</tbody>
   </table>
 }

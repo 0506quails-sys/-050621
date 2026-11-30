@@ -18,7 +18,7 @@ test('shows HTML-looking text literally and does not derive the user time', () =
   start(JSON.stringify({ ...sample, title }), vi.fn())
   expect(screen.getByText(title).querySelector('img')).toBeNull()
   expect((screen.getByLabelText('분') as HTMLInputElement).value).toBe('')
-  expect(screen.getByText('60초')).toBeDefined()
+  expect(screen.getByText('01:00')).toBeDefined()
 })
 
 test('invalid JSON cannot be saved', () => {

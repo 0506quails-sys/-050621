@@ -100,6 +100,26 @@ button.back-button { padding-inline: 12px; }
 .race-scores { min-width: 310px; }
 .race-scores th:nth-child(3) { width: 30%; }
 
-.candidate-list { display: grid; gap: 0.375rem; border: 0; padding: 0; margin: 0 0 0.875rem; }
+.candidate-list { min-width: 0; display: grid; gap: 0.375rem; border: 0; padding: 0; margin: 0 0 0.875rem; }
 .candidate-list legend { font-weight: 700; margin-bottom: 0.375rem; }
 .candidate-list input { flex-shrink: 0; }
+
+.personalization-table th:first-child { width: 3.5rem; }
+.personalization-table th:nth-child(3) { width: 38%; }
+.candidate-table th:nth-child(3) { width: auto; }
+.candidate-table { table-layout: auto; margin-top: 0; }
+.candidate-table .restore-check { white-space: nowrap; padding-inline: 2px; }
+.candidate-selected { background: #edf5f2; }
+.candidate-mobile-label { display: none; }
+@media (max-width: 640px) {
+  .candidate-table, .candidate-table tbody { display: block; }
+  .candidate-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .candidate-table tbody tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center;
+    margin-bottom: 10px; border: 1px solid var(--line); border-radius: 8px;
+  }
+  .candidate-table tbody :is(th, td) { border: 0; padding: 6px 10px; min-width: 0; }
+  .candidate-table tbody th { grid-row: 1; grid-column: 1; font-size: 1.0625rem; }
+  .candidate-table tbody td:first-child { grid-row: 1; grid-column: 2; justify-self: end; }
+  .candidate-mobile-label { display: block; font-size: .875rem; color: var(--muted); }
+}

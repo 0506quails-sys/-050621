@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { RestorePlan } from '../domain/backup'
 import type { ProblemSet, Question } from '../domain/problems'
 import { sameStoredValue } from '../domain/backup'
-import { duration } from './Problems'
+import { formatDuration } from './presentation'
 
 export function localTime(iso: string) {
   return new Date(iso).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
@@ -15,7 +15,7 @@ function SetSummary({ label, record }: { label: string; record: ProblemSet }) {
       <dt>제목</dt><dd>{record.title}</dd>
       <dt>과목</dt><dd>{record.subject}</dd>
       <dt>문제 수</dt><dd>{record.questions.length}개</dd>
-      <dt>예상 시간</dt><dd>{duration(record.defaultExpectedSeconds)}</dd>
+      <dt>예상 시간</dt><dd>{formatDuration(record.defaultExpectedSeconds)}</dd>
       <dt>생성 시각</dt><dd><time dateTime={record.createdAt} title={record.createdAt}>{localTime(record.createdAt)}</time></dd>
       <dt>수정 시각</dt><dd><time dateTime={record.updatedAt} title={record.updatedAt}>{localTime(record.updatedAt)}</time></dd>
     </dl>
@@ -25,7 +25,7 @@ function SetSummary({ label, record }: { label: string; record: ProblemSet }) {
 function QuestionValue({ question }: { question?: Question }) {
   if (!question) return <>없음</>
   return <>{question.difficulty} · {question.concepts.join(', ') || '개념 미입력'}
-    {question.estimatedSeconds !== undefined && ` · GPT 추정 ${question.estimatedSeconds}초`}</>
+    {question.estimatedSeconds !== undefined && ` · GPT 추정 ${formatDuration(question.estimatedSeconds)}`}</>
 }
 
 export function RestoreConflict({ item, replace, onChange, disabled }: {

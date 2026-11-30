@@ -63,7 +63,7 @@ test('restores the original v1 file and skips the downloaded file on reimport', 
   await page.getByRole('button', { name: '뒤로', exact: true }).tap()
   await expect(page.getByRole('button', { name: '대수 연습 1' })).toHaveCount(1)
   await page.getByRole('button', { name: '대수 연습 1' }).tap()
-  await expect(page.getByText(/8분 12초/)).toBeVisible()
+  await expect(page.getByText(/08:12/)).toBeVisible()
   await expect(page.getByRole('row', { name: /3-1/ })).toContainText('지수함수, 방정식')
 })
 
@@ -84,7 +84,7 @@ test('shows differences at tablet size, cancels safely, then applies the selecte
   await expect(page.locator('img')).toHaveCount(0)
   await page.getByText('변경된 문항 비교').tap()
   await expect(page.getByRole('row', { name: /지수법칙.*가상 수정 개념/ })).toBeVisible()
-  await expect(page.getByText('10분', { exact: true })).toBeVisible()
+  await expect(page.getByText('10:00', { exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.getByLabel('‘대수 연습 1’ 충돌 처리').selectOption('replace')
   await expect(page.getByText('바꾸기 예정', { exact: true }).locator('..')).toContainText('1개')

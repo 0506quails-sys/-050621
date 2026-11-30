@@ -1,3 +1,4 @@
+import { formatDuration, nextRaceDisplayTick } from './presentation'
 import { useEffect, useRef, useState } from 'react'
 import { CLOCK_CHECKPOINT_MS, clockSignal, elapsedSeconds, isActive, MAX_DRAFT_LENGTH, opponentProgress,
   type ClockSignal, type RaceAction, type RaceSession } from '../domain/race'
@@ -6,10 +7,9 @@ import { storageMessage } from '../storage/repository'
 
 const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 3 })
 const percent = new Intl.NumberFormat('ko-KR', { style: 'percent', maximumFractionDigits: 2 })
-const seconds = (value: number) => `${number.format(value)}초`
 
 export const raceLabels = {
-  prepared: '준비', running: '풀이 중', grading: '채점 대기', waiting: '경쟁자 대기',
+  prepared: '경쟁 준비', running: '경쟁 중', grading: '채점하기', waiting: '결과 확인',
   completed: '완료', cancelled: '중단',
 } satisfies Record<RaceSession['status'], string>
 
@@ -17,12 +17,12 @@ function message(cause: unknown) {
   return cause instanceof Error && !(cause instanceof DOMException) ? cause.message : storageMessage(cause)
 }
 
-export function RaceRecord({ race }: { race: RaceSession }) {
+export function RaceRecord({ race, opponent }: { race: RaceSession; opponent: string }) {
   const result = race.result
   const count = race.plan.questions.length
   return <>
     <h1>{race.status === 'cancelled' ? '중단된 경쟁' : '경쟁 결과'}</h1>
-    <p className="intro">{race.plan.problemSet.title} · 예상 시간 {seconds(race.plan.expectedSeconds)}</p>
+    <p className="intro">{race.plan.problemSet.title} · {opponent} · 예상 시간 {formatDuration(race.plan.expectedSeconds)}</p>
     {race.finishedAt !== undefined && <p className="muted">
       기록 시각 <time dateTime={new Date(race.finishedAt).toISOString()}>{new Date(race.finishedAt).toLocaleString('ko-KR')}</time>
     </p>}
@@ -30,13 +30,13 @@ export function RaceRecord({ race }: { race: RaceSession }) {
     {result && <section className="panel">
       <h2>{result.outcome === 'win' ? '승리' : result.outcome === 'loss' ? '패배' : '무승부'}</h2>
       {race.opponentFastForwarded !== undefined && <p>
-        {race.opponentFastForwarded ? '경쟁자 빨리감기 적용' : '경쟁자 빨리감기 없음'} · 원래 풀이 시간 {seconds(race.plan.totalSeconds)}
+        {race.opponentFastForwarded ? '경쟁자 빨리감기 적용' : '경쟁자 빨리감기 없음'} · 원래 풀이 시간 {formatDuration(race.plan.totalSeconds)}
       </p>}
       <div className="simulation-scroll" role="region" aria-label="점수 비교" tabIndex={0}>
         <table className="race-scores">
-          <thead><tr><th scope="col">항목</th><th scope="col">나</th><th scope="col">경쟁자</th></tr></thead>
+          <thead><tr><th scope="col">항목</th><th scope="col">나</th><th scope="col">{opponent}</th></tr></thead>
           <tbody>
-            <tr><th scope="row">완료 시간</th><td>{seconds(result.user.seconds)}</td><td>{seconds(result.opponent.seconds)}</td></tr>
+            <tr><th scope="row">완료 시간</th><td>{formatDuration(result.user.seconds)}</td><td>{formatDuration(result.opponent.seconds)}</td></tr>
             <tr><th scope="row">오답 수와 비율</th><td>{result.user.wrong}/{count} · {percent.format(result.user.wrongRate)}</td>
               <td>{result.opponent.wrong}/{count} · {percent.format(result.opponent.wrongRate)}</td></tr>
             <tr><th scope="row">시간 점수 기여</th><td>{number.format(-result.user.timeDeduction)}</td>
@@ -52,8 +52,9 @@ export function RaceRecord({ race }: { race: RaceSession }) {
   </>
 }
 
-export function RaceView({ race, repository, onChanged, beginWrite, endWrite, writing }: {
+export function RaceView({ race, opponent, repository, onChanged, beginWrite, endWrite, writing }: {
   race: RaceSession
+  opponent: string
   repository: RaceRepository
   onChanged: (race: RaceSession) => void
   beginWrite: () => boolean
@@ -134,7 +135,9 @@ export function RaceView({ race, repository, onChanged, beginWrite, endWrite, wr
     let previous = { wall: Date.now(), monotonic: performance.now() }
     let lastCheck = previous.monotonic - CLOCK_CHECKPOINT_MS
     let wasVisible = document.visibilityState === 'visible'
+    let timer: number | undefined
     const tick = () => {
+      window.clearTimeout(timer)
       const sample = { wall: Date.now(), monotonic: performance.now() }
       const visible = document.visibilityState === 'visible'
       const signal = clockSignal(previous, sample)
@@ -151,17 +154,19 @@ export function RaceView({ race, repository, onChanged, beginWrite, endWrite, wr
         lastCheck = sample.monotonic
         void dispatchRef.current({ type: 'observe' }, sample.wall, true)
       }
+      timer = window.setTimeout(tick, nextRaceDisplayTick(session, sample.wall))
     }
-    const interval = window.setInterval(tick, 250)
     document.addEventListener('visibilitychange', tick)
     window.addEventListener('focus', tick)
+    window.addEventListener('pageshow', tick)
     tick()
     return () => {
-      window.clearInterval(interval)
+      window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', tick)
       window.removeEventListener('focus', tick)
+      window.removeEventListener('pageshow', tick)
     }
-  }, [active, race.id])
+  }, [active, race.id, race.startedAt])
 
   useEffect(() => {
     if (race.status !== 'grading' || draft === race.draft || manualDraft || pending || writing) return
@@ -177,18 +182,18 @@ export function RaceView({ race, repository, onChanged, beginWrite, endWrite, wr
     setManualDraft(false)
   }
 
-  if (!active) return <RaceRecord race={race} />
+  if (!active) return <RaceRecord race={race} opponent={opponent} />
   const elapsed = race.startedAt === undefined ? 0 : elapsedSeconds(race.startedAt, now)
   const progress = opponentProgress(race.plan, race.userElapsedSeconds === undefined ? elapsed : race.plan.totalSeconds)
   const blocked = pending || writing
   return <>
-    <h1>진행 중 경쟁</h1>
-    <p className="intro">{race.plan.problemSet.title} · {raceLabels[race.status]}</p>
+    <h1>{raceLabels[race.status]}</h1>
+    <p className="intro">{race.plan.problemSet.title} · {opponent}</p>
     {error && <p className="error" role="alert">{error}</p>}
     {race.clock.events.length > 0 && <p className="warning">기기 시각 역행 또는 불일치가 감지되어 기록했습니다.</p>}
     {race.status === 'prepared' ? <section className="panel">
       <h2>경쟁 계획 저장 완료</h2>
-      <p>예상 시간 {seconds(race.plan.expectedSeconds)} · 총 {race.plan.questions.length}문제</p>
+      <p>예상 시간 {formatDuration(race.plan.expectedSeconds)} · 총 {race.plan.questions.length}문제</p>
       {race.opponentPlanExposed && <p>시뮬레이션에서 선택한 상대의 행동표를 그대로 사용합니다.</p>}
       <p>시작 후에는 화면을 닫아도 시간이 흐릅니다.</p>
       <button type="button" className="primary" disabled={blocked} onClick={() => void dispatch({ type: 'start' }, Date.now())}>
@@ -196,7 +201,7 @@ export function RaceView({ race, repository, onChanged, beginWrite, endWrite, wr
       </button>
     </section> : <section className="panel">
       <dl className="restore-totals">
-        <div><dt>내 경과 시간</dt><dd>{seconds(race.userElapsedSeconds ?? elapsed)}</dd></div>
+        <div><dt>내 경과 시간</dt><dd>{formatDuration(race.userElapsedSeconds ?? elapsed)}</dd></div>
         <div><dt>경쟁자 상태</dt><dd>{progress.status}</dd></div>
         <div><dt>경쟁자 완료</dt><dd>{progress.completed} / {race.plan.questions.length}문제</dd></div>
       </dl>
@@ -208,7 +213,7 @@ export function RaceView({ race, repository, onChanged, beginWrite, endWrite, wr
       {race.status === 'waiting' && <p role="status">채점 결과를 불러오는 중입니다.</p>}
     </section>}
     {race.status === 'grading' && <section className="panel">
-      <h2>채점</h2>
+      <h2>오답 입력</h2>
       <p>직접 채점한 뒤 틀렸거나 풀지 못한 문항 번호를 입력하세요. 예: 1, 3-1</p>
       <p className="muted">사용 가능한 문항: {race.plan.questions.map(q => q.number).join(', ')}</p>
       <label className="field-label" htmlFor="race-draft">오답 문항 번호</label>
