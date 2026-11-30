@@ -114,7 +114,8 @@ test('checks active count and revision across tabs, resumes exact plan after ina
   expect(starts.find(result => result.status === 'rejected')).toMatchObject({ reason: expect.any(RaceActiveError) })
   const [ready] = await repo.races()
   expect(ready.plan).toEqual(candidate.plan)
-  expect(ready).toMatchObject({ candidateId: candidate.id, opponentPlanExposed: true })
+  expect(ready).toMatchObject({ candidateId: candidate.id, opponentPlanExposed: false })
+  expect(validRace({ ...ready, opponentPlanExposed: true })).toBe(true)
   expect(await createRepository(factory).race(ready.id)).toEqual(ready)
   now += 10_000
   const run = await repo.updateRace(ready.id, ready.revision, { type: 'start' })
@@ -173,11 +174,14 @@ test('backs up active drafts and completed results, retains records on legacy re
   const draft = await repo.updateRace(grade.id, grade.revision, { type: 'draft', text: '3-1' }, origin + 101)
   expect(draft.opponentFastForwarded).toBe(true)
   const envelope = JSON.parse(JSON.stringify(await repo.backup()))
+  const legacyArchived = { ...archived, opponentPlanExposed: true }
+  envelope.data.raceSessions = envelope.data.raceSessions.map((race: RaceSession) =>
+    race.id === archived.id ? legacyArchived : race)
   const other = createRepository(new IDBFactory())
   await other.restore(await other.preview(validateBackup(envelope)), { ...keep, applySettings: true })
   expect((await other.backup()).data).toEqual(envelope.data)
   expect(await other.race(draft.id)).toEqual(draft)
-  expect(await other.race(archived.id)).toEqual(archived)
+  expect(await other.race(archived.id)).toEqual(legacyArchived)
   await other.restore(await other.preview(validateBackup(fixture)), keep)
   expect(await other.race(draft.id)).toEqual(draft)
   const versioned = structuredClone(envelope)

@@ -63,7 +63,7 @@ IndexedDB 이름은 `study-pace`다. v1에서 v2로 열면 기존 두 저장소�
 
 ## 5단계 후보와 개인화, 백업 v3
 
-IndexedDB v3는 `opponentCandidates`를 추가한다. 후보 v1에는 ID, 생성 시각, 설정 스냅샷, 전체 시뮬레이션 v2 계획을 저장한다. 경쟁 v2는 선택한 후보 ID, 공개 이력 `opponentPlanExposed` 및 후보와 같은 전체 계획을 기록한다. 경쟁은 후보 저장소가 없어도 자체 스냅샷으로 복구한다. 경쟁 v1과 시뮬레이션 v1은 계속 검증하고 읽는다. 앱 설정의 선택적 `personalizationEnabled`가 생략된 경우 기본은 사용이다.
+IndexedDB v3는 `opponentCandidates`를 추가한다. 후보 v1에는 ID, 생성 시각, 설정 스냅샷, 전체 시뮬레이션 v2 계획을 저장한다. 경쟁 v2는 선택한 후보 ID, 사전 공개 여부 `opponentPlanExposed` 및 후보와 같은 전체 계획을 기록한다. 0.7.1부터 새 경쟁은 `false`로 저장하며 기존 `true` 기록과 백업을 계속 읽는다. 0.7.0 이하 앱은 `false`가 들어 있는 새 경쟁 백업을 읽으려면 업데이트가 필요하다. 전체 계획은 브라우저의 기존 저장소와 백업에 보존한다. 경쟁은 후보 저장소가 없어도 자체 스냅샷으로 복구한다. 경쟁 v1과 시뮬레이션 v1은 계속 검증하고 읽는다. 앱 설정의 선택적 `personalizationEnabled`가 생략된 경우 기본은 사용이다.
 
 백업 v3에 `data.opponentCandidates`와 `scope.opponentCandidateCount`를 추가했다. 후보 ID가 충돌하면 현재 후보를 보존한다. 백업 v1과 v2에는 후보와 개인화 선택이 없으므로 복원 시 기존 후보와 이미 저장한 선택을 유지한다. 후보 복원 한도는 다른 레코드와 같이 10,000개이며 파일 한도는 32 MiB다.
 

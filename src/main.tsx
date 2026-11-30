@@ -12,7 +12,7 @@ import { createRepository, storageMessage } from './storage/repository'
 import { Counts, ProblemInfo, QuestionTable } from './features/Problems'
 import { Register } from './features/Register'
 import { Restore } from './features/Restore'
-import { Simulation, type SimulationDraft } from './features/Simulation'
+import { rememberSelection, Simulation, type SimulationDraft } from './features/Simulation'
 import { useNavigation, type Route } from './navigation'
 import { PwaPanel } from './pwa/PwaPanel'
 import { applyWorker, startApp } from './pwa/lifecycle'
@@ -128,6 +128,7 @@ function App() {
     try {
       const generated = await repository.generateCandidates(id, expected)
       if (!isLatest() || generated.length === 0) return
+      rememberSelection(id)
       setCandidates(previous => [...generated, ...(previous ?? []).filter(item => item.plan.problemSet.id !== id)])
       const savedTime = { minutes: String(Math.floor(expected / 60)), seconds: String(expected % 60) }
       setDrafts(previous => {

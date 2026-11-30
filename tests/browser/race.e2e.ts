@@ -5,6 +5,15 @@ const sample = JSON.parse(await readFile(new URL('../../examples/algebra.json', 
 const back = (page: Page) => page.getByRole('button', { name: '뒤로', exact: true })
 const resume = (page: Page) => page.getByRole('button', { name: '경쟁 이어하기' })
 
+async function assertNoResults(page: Page) {
+  const rendered = await page.locator('main').evaluate(main => [
+    main.textContent,
+    ...Array.from(main.querySelectorAll('[title], [aria-label], [aria-description]'), node =>
+      ['title', 'aria-label', 'aria-description'].map(attribute => node.getAttribute(attribute)).join(' ')),
+  ].join(' '))
+  expect(rendered).not.toMatch(/총 풀이 시간|경쟁자 총시간|맞힐 문제|틀릴 문제|모의 정답|모의 정오답|문제별 행동표|행동 구간|원래 풀이 시간|점수 비교|상대 총점|오답 수와 비율/)
+}
+
 async function prepare(page: Page) {
   await page.goto('/study-pace/')
   await page.getByRole('button', { name: '새 문제 세트' }).tap()
@@ -16,11 +25,15 @@ async function prepare(page: Page) {
   await page.getByRole('button', { name: '경쟁자 시뮬레이션 확인', exact: true }).tap()
   await page.getByRole('button', { name: '시뮬레이션 생성' }).tap()
   await expect(page.getByRole('radio')).toHaveCount(3)
+  await expect(page.getByText('상대를 선택해 경쟁하세요. 상대의 최종 기록은 경쟁 종료 후 공개됩니다.')).toBeVisible()
+  await assertNoResults(page)
   await page.getByRole('radio').nth(1).check()
+  await assertNoResults(page)
   const name = await page.getByRole('radio').nth(1).locator('xpath=ancestor::tr').getByRole('rowheader').innerText()
   await page.getByRole('button', { name: '이 상대와 경쟁 준비' }).tap()
   await expect(page.getByRole('heading', { name: '경쟁 계획 저장 완료' })).toBeVisible()
   await expect(page.locator('.intro:visible')).toContainText(name)
+  await assertNoResults(page)
   return name
 }
 
@@ -30,6 +43,23 @@ test('starts only after preparation, resumes, fast-forwards, and reveals one res
   await page.reload()
   await expect(page.getByRole('heading', { name: '경쟁 계획 저장 완료' })).toBeVisible()
   await expect(page.locator('.intro:visible')).toContainText(opponentName)
+  await expect(page.getByText(/예상 시간 00:30/)).toBeVisible()
+  await assertNoResults(page)
+  const selectedPlan = await page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('study-pace')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const tx = db.transaction(['raceSessions', 'opponentCandidates'])
+      const race = tx.objectStore('raceSessions').index('active').get(1)
+      race.onsuccess = () => {
+        const candidate = tx.objectStore('opponentCandidates').get(race.result.candidateId)
+        tx.oncomplete = () => { db.close(); resolve({ candidate: candidate.result.plan, prepared: race.result.plan }) }
+      }
+      tx.onabort = () => { db.close(); reject(tx.error) }
+    }
+  })) as { candidate: unknown; prepared: unknown }
+  expect(selectedPlan.prepared).toEqual(selectedPlan.candidate)
   await page.clock.fastForward(120000)
   await expect(page.getByText('내 경과 시간')).toHaveCount(0)
   await page.getByRole('button', { name: '경쟁 시작', exact: true }).tap()
@@ -41,12 +71,13 @@ test('starts only after preparation, resumes, fast-forwards, and reveals one res
   await page.clock.fastForward(3000)
   await resume(page).tap()
   await expect(page.getByText('내 경과 시간')).toBeVisible()
-  await expect(page.getByText('모의 정오답')).toHaveCount(0)
+  await assertNoResults(page)
   await page.getByRole('button', { name: '내 풀이 완료' }).tap()
   await expect(page.getByRole('heading', { name: '채점하기', exact: true })).toBeVisible()
   const opponent = page.getByText('경쟁자 상태', { exact: true }).locator('..').locator('dd')
   await expect(opponent).toHaveText('완료')
   await expect(page.getByText('남은 경쟁자 행동을 빨리감기했습니다.')).toBeVisible()
+  await assertNoResults(page)
   const timer = page.getByText('내 경과 시간', { exact: true }).locator('..').locator('dd')
   const frozen = await timer.innerText()
   const draft = page.getByLabel('오답 문항 번호')
@@ -57,6 +88,7 @@ test('starts only after preparation, resumes, fast-forwards, and reveals one res
   await expect(draft).toHaveValue('3-1')
   await expect(timer).toHaveText(frozen)
   await expect(opponent).toHaveText('완료')
+  await assertNoResults(page)
   await draft.fill('3-1, 3-1')
   await page.getByRole('button', { name: '채점 확정' }).tap()
   await expect(page.getByRole('alert')).toContainText('중복')
@@ -104,7 +136,8 @@ test('starts only after preparation, resumes, fast-forwards, and reveals one res
   const { data } = JSON.parse(await readFile(await (await download).path(), 'utf8'))
   expect(data.raceSessions).toHaveLength(1)
   const [race] = data.raceSessions
-  expect(race.opponentPlanExposed).toBe(true)
+  expect(race.opponentPlanExposed).toBe(false)
+  expect(race.plan).toEqual(selectedPlan.candidate)
   expect(race.opponentFastForwarded).toBe(true)
   expect(race.result.opponent.seconds).toBe(race.plan.totalSeconds)
   expect((race.finishedAt - race.startedAt) / 1000).toBeLessThan(race.plan.totalSeconds)

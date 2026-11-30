@@ -62,7 +62,7 @@ export function raceRepository(open: () => Promise<IDBDatabase>, createId: () =>
         const { plan, settingsSnapshot } = selected
         const preparedAt = now()
         const race: RaceSession = { id: createId(), recordVersion: RACE_VERSION, scoreVersion: SCORE_VERSION,
-          revision: 0, status: 'prepared', activeKey: 1, candidateId, opponentPlanExposed: true, plan, settingsSnapshot, preparedAt, draft: '',
+          revision: 0, status: 'prepared', activeKey: 1, candidateId, opponentPlanExposed: false, plan, settingsSnapshot, preparedAt, draft: '',
           clock: { observedAt: preparedAt, events: [] } }
         store.add(readRace(race))
         return race

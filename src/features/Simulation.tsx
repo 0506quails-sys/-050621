@@ -1,9 +1,8 @@
 import { candidateNameKey } from './opponentNames'
-import { describeAccuracy, describeTimeFactor, formatDuration } from './presentation'
+import { describeAccuracy, describeTimeFactor } from './presentation'
 import { useMemo, useState, type FormEvent } from 'react'
 import { sameStoredValue } from '../domain/backup'
 import { expectedSeconds, type ProblemSet } from '../domain/problems'
-import type { SimulationPlan } from '../domain/simulation'
 import type { OpponentCandidate } from '../domain/candidates'
 import type { RaceSession } from '../domain/race'
 import { buildPersonalization } from '../domain/personalization'
@@ -18,32 +17,18 @@ export interface SimulationDraft {
   savedTime?: { minutes: string; seconds: string }
 }
 
-const probabilityFormat = new Intl.NumberFormat('ko-KR', { style: 'percent', maximumFractionDigits: 2 })
+const selectionKey = (problemId: string) => `study-pace:selected-opponent:${problemId}`
 
-function PlanPreview({ plan, name }: { plan: SimulationPlan; name: string }) {
-  return <section className="panel" aria-labelledby="plan-title">
-    <h2 id="plan-title">시뮬레이션 결과</h2>
-    <p className="subject">{name}</p>
-    <dl className="restore-totals">
-      <div><dt>컨디션</dt><dd>{plan.condition.name}</dd></div>
-      <div><dt>생성에 사용한 예상 시간</dt><dd>{formatDuration(plan.expectedSeconds)}</dd></div>
-      <div><dt>경쟁자 총시간</dt><dd>{formatDuration(plan.totalSeconds)}</dd></div>
-      <div><dt>모의 정답</dt><dd>{plan.questions.length - plan.wrongCount} / {plan.questions.length}개</dd></div>
-    </dl>
-    <div className="simulation-scroll" tabIndex={0} role="region" aria-label="문제별 행동표">
-      <table className="simulation-table">
-        <thead><tr><th scope="col">번호</th><th scope="col">행동 구간</th><th scope="col">누적 완료</th><th scope="col">모의 정오답</th></tr></thead>
-        <tbody>{plan.questions.map(question => <tr key={question.number}>
-          <th scope="row">{question.number}<br />{question.difficulty}</th>
-          <td>{question.actions.map(action => <div key={action.kind}>
-            {action.kind === 'solve' ? '풀이' : '막힘'} {formatDuration(action.startSeconds)} ~ {formatDuration(action.endSeconds)}
-          </div>)}</td>
-          <td>{formatDuration(question.completedAtSeconds)}</td>
-          <td>{question.correct ? '정답' : '오답'}<br />{probabilityFormat.format(question.correctProbability)}</td>
-        </tr>)}</tbody>
-      </table>
-    </div>
-  </section>
+function readSelection(problemId: string) {
+  try { return sessionStorage.getItem(selectionKey(problemId)) ?? undefined }
+  catch { return undefined }
+}
+
+export function rememberSelection(problemId: string, candidateId?: string) {
+  try {
+    if (candidateId) sessionStorage.setItem(selectionKey(problemId), candidateId)
+    else sessionStorage.removeItem(selectionKey(problemId))
+  } catch { /* The selection remains usable in the current view. */ }
 }
 
 export function Simulation({ record, draft, candidates, races, enabled, disabled, generating, activeRace,
@@ -64,15 +49,15 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
   onResume: () => void
 }) {
   const [error, setError] = useState('')
+  const [lastSelection] = useState(() => readSelection(record.id))
   const model = useMemo(() => buildPersonalization(record.subject, races), [record.subject, races])
-  const candidateTime = candidates[0]?.plan
-  const suggested = candidateTime && sameStoredValue(record, candidateTime.problemSet)
-    ? candidateTime.expectedSeconds : record.defaultExpectedSeconds
+  const selectedId = draft ? draft.candidateId : lastSelection
+  const selected = candidates.find(candidate => candidate.id === selectedId)
+  const plan = (selected ?? candidates[0])?.plan
+  const suggested = plan && sameStoredValue(record, plan.problemSet)
+    ? plan.expectedSeconds : record.defaultExpectedSeconds
   const defaultTime = { minutes: String(Math.floor(suggested / 60)), seconds: String(suggested % 60) }
-  const input: SimulationDraft = draft ?? defaultTime
-  const selected = candidates.find(candidate => candidate.id === input.candidateId)
-  const preview = selected ?? candidates[0]
-  const plan = preview?.plan
+  const input: SimulationDraft = draft ?? { ...defaultTime, candidateId: selected?.id }
 
   function editTime(field: 'minutes' | 'seconds', value: string) {
     setError('')
@@ -103,7 +88,8 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
 
   return <>
     <h1>경쟁자 시뮬레이션 확인</h1>
-    <p className="intro">실제 경쟁 전 확인용 · {record.title}</p>
+    <p className="intro">{record.title}</p>
+    <p>상대를 선택해 경쟁하세요. 상대의 최종 기록은 경쟁 종료 후 공개됩니다.</p>
     <section className="panel">
       <h2>개인화 · {record.subject}</h2>
       <label className="restore-check">
@@ -141,29 +127,27 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
     {candidates.length > 0 && <section className="panel">
       <fieldset className="candidate-list" disabled={disabled || generating}>
         <legend>상대 후보 비교</legend>
-        <p>시작 전에 계산한 상대 결과이며 선택하면 그대로 경쟁합니다.</p>
         <table className="candidate-table" role="table" aria-label="상대 후보">
           <thead role="rowgroup"><tr role="row">
-            {['선택', '이름', '컨디션', '총 풀이 시간', '맞힐 문제', '틀릴 문제'].map(label =>
+            {['선택', '이름', '컨디션'].map(label =>
               <th key={label} role="columnheader" scope="col">{label}</th>)}
           </tr></thead>
           <tbody role="rowgroup">{candidates.map(candidate => {
             const name = opponentName(candidateNameKey(candidate.id))
-            const count = candidate.plan.questions.length
             const checked = selected?.id === candidate.id
             return <tr role="row" className={checked ? 'candidate-selected' : undefined} key={candidate.id}>
               <td role="cell">
                 <label className="restore-check">
                   <input type="radio" name="opponent" aria-label={`${name} 선택`} checked={checked}
-                    onChange={() => onChange({ ...input, candidateId: candidate.id })} />
+                    onChange={() => {
+                      rememberSelection(record.id, candidate.id)
+                      onChange({ ...input, candidateId: candidate.id })
+                    }} />
                   <span>{checked ? '선택됨' : '선택'}</span>
                 </label>
               </td>
               <th role="rowheader" scope="row">{name}</th>
               <td role="cell"><span className="candidate-mobile-label" aria-hidden="true">컨디션</span>{candidate.plan.condition.name}</td>
-              <td role="cell"><span className="candidate-mobile-label" aria-hidden="true">총 풀이 시간</span>{formatDuration(candidate.plan.totalSeconds)}</td>
-              <td role="cell"><span className="candidate-mobile-label" aria-hidden="true">맞힐 문제</span>{count - candidate.plan.wrongCount}/{count}</td>
-              <td role="cell"><span className="candidate-mobile-label" aria-hidden="true">틀릴 문제</span>{candidate.plan.wrongCount}/{count}</td>
             </tr>
           })}</tbody>
         </table>
@@ -175,6 +159,5 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
           이 상대와 경쟁 준비
         </button>}
     </section>}
-    {preview && <PlanPreview plan={preview.plan} name={opponentName(candidateNameKey(preview.id))} />}
   </>
 }

@@ -30,7 +30,7 @@ export interface RaceSession {
   id: string
   recordVersion: 1 | typeof RACE_VERSION
   candidateId?: string
-  opponentPlanExposed?: true
+  opponentPlanExposed?: boolean
   testRecord?: true
   revision: number
   status: RaceStatus

@@ -91,10 +91,6 @@ th:nth-child(3) { width: 47%; }
 
 button.back-button { padding-inline: 12px; }
 .simulation-scroll { overflow-x: auto; }
-.simulation-table { min-width: 410px; }
-.simulation-table th:nth-child(1) { width: 16%; }
-.simulation-table th:nth-child(2) { width: 38%; }
-.simulation-table th:nth-child(3) { width: 24%; }
 
 .race-progress { display: block; width: 100%; min-height: 18px; margin-block: 14px; accent-color: #325c52; }
 .race-scores { min-width: 310px; }

@@ -115,7 +115,7 @@ export function validRace(value: unknown): value is RaceSession {
   if ((race.testRecord !== undefined && race.testRecord !== true) ||
     (race.recordVersion === 1 ? race.candidateId !== undefined || race.opponentPlanExposed !== undefined || race.plan.algorithmVersion !== 1 :
       typeof race.candidateId !== 'string' || !race.candidateId.trim() ||
-      race.opponentPlanExposed !== true || race.plan.algorithmVersion !== SIMULATION_VERSION)) return false
+      typeof race.opponentPlanExposed !== 'boolean' || race.plan.algorithmVersion !== SIMULATION_VERSION)) return false
   const active = isActive(race.status)
   const timed = ['running', 'grading', 'waiting', 'completed'].includes(race.status)
   const userDone = ['grading', 'waiting', 'completed'].includes(race.status)

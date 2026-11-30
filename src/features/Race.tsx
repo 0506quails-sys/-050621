@@ -221,7 +221,7 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
     {race.status === 'prepared' ? <section className="panel">
       <h2>경쟁 계획 저장 완료</h2>
       <p>예상 시간 {formatDuration(race.plan.expectedSeconds)} · 총 {race.plan.questions.length}문제</p>
-      {race.opponentPlanExposed && <p>시뮬레이션에서 선택한 상대의 행동표를 그대로 사용합니다.</p>}
+      {race.candidateId && <p>선택한 상대와 경쟁을 시작합니다.</p>}
       <p>시작 후에는 화면을 닫아도 시간이 흐릅니다.</p>
       <RewardGoal summary={rewards} />
       <button type="button" className="primary" disabled={blocked} onClick={() => void dispatch({ type: 'start' }, Date.now())}>
