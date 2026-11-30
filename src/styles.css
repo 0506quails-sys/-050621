@@ -123,3 +123,11 @@ button.back-button { padding-inline: 12px; }
   .candidate-table tbody td:first-child { grid-row: 1; grid-column: 2; justify-self: end; }
   .candidate-mobile-label { display: block; font-size: .875rem; color: var(--muted); }
 }
+
+.app-footer {
+  width: min(100% - 2rem, 68rem);
+  margin: 1rem auto 2rem;
+  color: var(--muted);
+}
+.app-footer summary { cursor: pointer; padding-block: .75rem; }
+.update-panel { margin-bottom: 1rem; }

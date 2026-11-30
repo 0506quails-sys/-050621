@@ -1,5 +1,6 @@
-import { expect, test } from 'vitest'
-import { IDBFactory } from 'fake-indexeddb'
+import { expect, test, vi } from 'vitest'
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
+import { candidateRequests } from '../src/domain/candidates'
 import type { ProblemSet } from '../src/domain/problems'
 import { buildPersonalization, fitTimeFactors } from '../src/domain/personalization'
 import { transitionRace, type RaceSession } from '../src/domain/race'
@@ -93,6 +94,8 @@ test('candidate storage, guarded selection, immutable snapshots and deduplicated
   expect(ready.settingsSnapshot).toEqual(first[1].settingsSnapshot)
   expect((await repo.generateCandidates(sample.id, 60))[0].plan.personalization?.model.sampleCount).toBe(0)
   const running = await repo.updateRace(ready.id, ready.revision, { type: 'start' })
+  await repo.generateCandidates(sample.id, 60)
+  expect(await repo.race(running.id)).toEqual(running)
   now += 120_000
   const grading = await repo.updateRace(running.id, running.revision, { type: 'complete' })
   const done = await repo.updateRace(grading.id, grading.revision, { type: 'grade', text: '3-1', allCorrect: false })
@@ -105,7 +108,8 @@ test('candidate storage, guarded selection, immutable snapshots and deduplicated
   expect(off[0].plan.questions.map(q => q.baseSeconds)).toEqual(off[0].plan.problemSet.questions.map(q =>
     60 / 7 * ({ 하: 1, 중: 2, 상: 4 }[q.difficulty])))
   expect(await repo.race(ready.id)).toEqual(done)
-  expect((await repo.candidates()).find(item => item.id === first[1].id)).toEqual(first[1])
+  expect((await repo.candidates()).map(item => item.id).sort()).toEqual(off.map(item => item.id).sort())
+  expect(done.plan).toEqual(first[1].plan)
   const payload = validateBackup(JSON.parse(JSON.stringify(await repo.backup())))
   const clone = createRepository(new IDBFactory())
   for (let i = 0; i < 2; i++) {
@@ -142,4 +146,47 @@ test('reads and migrates legacy v2 race plans and restores a v2 backup without r
   await clone.restore(await clone.preview(old), { ...keep, applySettings: true })
   expect(await clone.races()).toEqual([imported])
   expect(await clone.personalizationEnabled()).toBe(false)
+})
+
+test('replaces only the latest batch and rolls back discarding candidates if the new batch cannot be saved', async () => {
+  const db = new IDBFactory()
+  const repo = createRepository(db)
+  const firstSet = await repo.add(set, 60)
+  const other = await repo.add({ ...set, title: '다른 가상 세트' }, 60)
+  const otherBatch = await repo.generateCandidates(other.id, 60)
+  const originalBatch = await repo.generateCandidates(firstSet.id, 60)
+  const add = IDBObjectStore.prototype.add
+  const spy = vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (this: IDBObjectStore, ...args) {
+    if (this.name === 'opponentCandidates') throw new DOMException('Test failure', 'QuotaExceededError')
+    return add.apply(this, args)
+  })
+  try {
+    await expect(repo.generateCandidates(firstSet.id, 90)).rejects.toBeTruthy()
+  } finally {
+    spy.mockRestore()
+  }
+  const ids = (items: typeof originalBatch) => items.map(item => item.id).sort()
+  expect(ids(await repo.candidates())).toEqual(ids([...originalBatch, ...otherBatch]))
+  const [older, latest] = await Promise.all([
+    repo.generateCandidates(firstSet.id, 70),
+    repo.generateCandidates(firstSet.id, 80),
+  ])
+  expect(older).toEqual([])
+  expect(latest).toHaveLength(3)
+  expect(latest.every(item => item.plan.expectedSeconds === 80)).toBe(true)
+  expect(ids(await createRepository(db).candidates())).toEqual(ids([...latest, ...otherBatch]))
+})
+
+test('response order cannot make a superseded candidate request current again', async () => {
+  const begin = candidateRequests()
+  let finishOlder!: () => void
+  const wait = new Promise<void>(resolve => { finishOlder = resolve })
+  const accepted: string[] = []
+  const older = begin('set')
+  const olderResponse = wait.then(() => { if (older()) accepted.push('older') })
+  const latest = begin('set')
+  if (latest()) accepted.push('latest')
+  finishOlder()
+  await olderResponse
+  expect(accepted).toEqual(['latest'])
 })

@@ -1,5 +1,5 @@
 import { isActive } from '../domain/race'
-import { useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { sameStoredValue, type RestorePlan, type RestoreResult } from '../domain/backup'
 import { storageMessage, type RestoreRepository } from '../storage/repository'
 import { BackupValidationError, MAX_BACKUP_BYTES, parseBackup } from '../validation/backup'
@@ -9,7 +9,7 @@ const CONFLICTS_PER_PAGE = 12
 
 type Phase = 'idle' | 'reading' | 'validating' | 'ready' | 'confirming' | 'restoring' | 'completed' | 'failed'
 
-export function Restore({ repository, onExport, exporting, onRestored, beginWrite, endWrite, available }: {
+export function Restore({ repository, onExport, exporting, onRestored, beginWrite, endWrite, available, onDirtyChange }: {
   repository: RestoreRepository
   onExport: () => void
   exporting: boolean
@@ -17,6 +17,7 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
   beginWrite: () => boolean
   endWrite: () => void
   available: boolean
+  onDirtyChange?: (dirty: boolean) => void
 }) {
   const [phase, setPhase] = useState<Phase>('idle')
   const [filename, setFilename] = useState('')
@@ -30,6 +31,10 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
   const sequence = useRef(0)
   const running = useRef(false)
   const confirmation = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    onDirtyChange?.(Boolean(plan) || ['reading', 'validating', 'ready', 'confirming', 'restoring'].includes(phase))
+  }, [onDirtyChange, phase, plan])
 
   function resetChoices() {
     setConflictPage(0)

@@ -8,3 +8,12 @@ export interface OpponentCandidate {
   plan: SimulationPlan
   settingsSnapshot: AppSettings
 }
+
+export function candidateRequests() {
+  const latest = new Map<string, symbol>()
+  return (problemId: string) => {
+    const request = Symbol()
+    latest.set(problemId, request)
+    return () => latest.get(problemId) === request
+  }
+}

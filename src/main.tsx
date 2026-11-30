@@ -1,6 +1,6 @@
 import { useOpponentNames, raceNameKey } from './features/opponentNames'
 import { formatDuration } from './features/presentation'
-import type { OpponentCandidate } from './domain/candidates'
+import { candidateRequests, type OpponentCandidate } from './domain/candidates'
 import { isActive, type RaceSession } from './domain/race'
 import { RaceRecord, RaceView, raceLabels } from './features/Race'
 import { useEffect, useRef, useState } from 'react'
@@ -12,6 +12,8 @@ import { Register } from './features/Register'
 import { Restore } from './features/Restore'
 import { Simulation, type SimulationDraft } from './features/Simulation'
 import { useNavigation, type Route } from './navigation'
+import { PwaPanel } from './pwa/PwaPanel'
+import { applyWorker, startApp } from './pwa/lifecycle'
 import './styles.css'
 
 const repository = createRepository()
@@ -21,6 +23,15 @@ function App() {
   const page = navigation.route
   const [drafts, setDrafts] = useState(new Map<string, SimulationDraft>())
   const writePending = useRef(false)
+  const updatePending = useRef(false)
+  const pendingCandidates = useRef(0)
+  const candidateGeneration = useRef(0)
+  const startCandidateRequest = useRef(candidateRequests())
+  const [generating, setGenerating] = useState(false)
+  const [registerDirty, setRegisterDirty] = useState(false)
+  const [restoreDirty, setRestoreDirty] = useState(false)
+  const [applyingUpdate, setApplyingUpdate] = useState(false)
+  const [updateMessage, setUpdateMessage] = useState('')
   const [writing, setWriting] = useState(false)
   const [races, setRaces] = useState<RaceSession[]>()
   const [candidates, setCandidates] = useState<OpponentCandidate[]>()
@@ -71,8 +82,9 @@ function App() {
     let latest = 0
     function refresh() {
       const request = ++latest
+      const generation = candidateGeneration.current
       Promise.all([repository.candidates(), repository.personalizationEnabled()]).then(([items, enabled]) => {
-        if (live && request === latest) {
+        if (live && request === latest && generation === candidateGeneration.current && pendingCandidates.current === 0) {
           setCandidates(items)
           setPersonalization(enabled)
           setCandidateError('')
@@ -85,12 +97,27 @@ function App() {
   }, [page, reload])
 
   async function generateCandidates(id: string, expected: number) {
-    if (!beginWrite()) return
+    if (writePending.current || updatePending.current) return
+    const isLatest = startCandidateRequest.current(id)
+    candidateGeneration.current++
+    pendingCandidates.current++
+    setGenerating(true)
     try {
       const generated = await repository.generateCandidates(id, expected)
-      setCandidates(previous => [...generated, ...(previous ?? [])])
-      return generated
-    } finally { endWrite() }
+      if (!isLatest() || generated.length === 0) return
+      setCandidates(previous => [...generated, ...(previous ?? []).filter(item => item.plan.problemSet.id !== id)])
+      const savedTime = { minutes: String(Math.floor(expected / 60)), seconds: String(expected % 60) }
+      setDrafts(previous => {
+        const time = previous.get(id) ?? savedTime
+        return new Map(previous).set(id, { minutes: time.minutes, seconds: time.seconds, savedTime,
+          dirty: time.minutes !== savedTime.minutes || time.seconds !== savedTime.seconds })
+      })
+    } catch (error) {
+      if (isLatest()) throw error
+    } finally {
+      pendingCandidates.current--
+      if (pendingCandidates.current === 0) setGenerating(false)
+    }
   }
 
   async function togglePersonalization(enabled: boolean) {
@@ -138,7 +165,7 @@ function App() {
   }, [writing])
 
   function beginWrite() {
-    if (writePending.current) return false
+    if (writePending.current || pendingCandidates.current > 0 || updatePending.current) return false
     writePending.current = true
     setWriting(true)
     return true
@@ -150,7 +177,7 @@ function App() {
   }
 
   function navigate(destination: Route) {
-    if (!writePending.current) navigation.show(destination)
+    if (!writePending.current && !updatePending.current) navigation.show(destination)
   }
 
   const problemPage = page.kind === 'detail' || page.kind === 'simulation'
@@ -158,9 +185,32 @@ function App() {
   const activeRace = races?.find(race => isActive(race.status))
   const viewedRace = page.kind === 'race' ? races?.find(item => item.id === page.id) : undefined
   const mountedRace = activeRace ?? viewedRace
+  const blockUpdate = !records || !races || Boolean(listError || raceError || activeRace)
+    || writing || generating || exporting || registerDirty || restoreDirty || Array.from(drafts.values()).some(draft => draft.dirty)
+
+  async function update(worker: ServiceWorker) {
+    if (blockUpdate || updatePending.current || writePending.current || pendingCandidates.current || exportLock.current) return
+    updatePending.current = true
+    setApplyingUpdate(true)
+    setUpdateMessage('새 버전으로 전환하는 중입니다.')
+    try {
+      await applyWorker(worker, async () => {
+        const latest = await repository.races()
+        if (latest.some(race => isActive(race.status))) {
+          setRaces(latest)
+          throw new Error('아직 진행 중인 경쟁이 있습니다. 경쟁과 채점을 마친 뒤 적용하세요.')
+        }
+      })
+    } catch (error) {
+      setUpdateMessage(error instanceof Error ? error.message : '업데이트를 적용할 수 없습니다. 다시 시도하세요.')
+    } finally {
+      updatePending.current = false
+      setApplyingUpdate(false)
+    }
+  }
 
   async function download() {
-    if (exportLock.current) return
+    if (exportLock.current || updatePending.current) return
     exportLock.current = true
     setExporting(true)
     setFeedback(undefined)
@@ -186,11 +236,11 @@ function App() {
 
   return <>
     <header className="masthead"><div className="brand"><span aria-hidden="true">✦</span> 풀이 노트</div></header>
-    <main tabIndex={-1} ref={main}>
+    <main tabIndex={-1} ref={main} inert={applyingUpdate}>
       {feedback?.route === page && <p className={feedback.error ? 'error callout' : 'success callout'}
         role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
       {page.kind !== 'home' && <button type="button" className="plain back-button" aria-label="뒤로" disabled={writing}
-        onClick={() => { if (!writePending.current) navigation.back() }}>← 뒤로</button>}
+        onClick={() => { if (!writePending.current && !updatePending.current) navigation.back() }}>← 뒤로</button>}
       {writing && page.kind !== 'register' && page.kind !== 'restore' && <p role="status">저장 작업을 완료하는 중입니다.</p>}
       {page.kind === 'home' && <>
         <div className="heading">
@@ -222,13 +272,13 @@ function App() {
       </>}
       <div hidden={page.kind !== 'restore'}>
         <Restore repository={repository} onExport={download} exporting={exporting} available={Boolean(records) && !listError}
-          beginWrite={beginWrite} endWrite={endWrite} onRestored={() => {
+          beginWrite={beginWrite} endWrite={endWrite} onDirtyChange={setRestoreDirty} onRestored={() => {
             setRecords(undefined)
             setReload(count => count + 1)
           }} />
       </div>
       <div hidden={page.kind !== 'register'}>
-        <Register repository={repository} beginWrite={beginWrite} endWrite={endWrite} onSaved={saved => {
+        <Register repository={repository} beginWrite={beginWrite} endWrite={endWrite} onDirtyChange={setRegisterDirty} onSaved={saved => {
           setRecords(previous => previous ? [saved, ...previous] : undefined)
           setReload(count => count + 1)
           // A browser Back during a write can change the view without remounting the form.
@@ -261,7 +311,7 @@ function App() {
         opponentName={opponentName} candidates={candidates?.filter(item => item.plan.problemSet.id === record.id) ?? []}
         races={races ?? []} enabled={personalization ?? true}
         disabled={writing || !candidates || personalization === undefined || Boolean(candidateError)}
-        activeRace={Boolean(activeRace)}
+        activeRace={Boolean(activeRace)} generating={generating}
         onChange={draft => setDrafts(previous => new Map(previous).set(record.id, draft))}
         onGenerate={expected => generateCandidates(record.id, expected)}
         onPrepare={(id, expected) => prepareRace(id, record.id, expected)}
@@ -287,7 +337,8 @@ function App() {
       </div>}
       {viewedRace && mountedRace?.id !== viewedRace.id && <RaceRecord race={viewedRace} opponent={opponentName(raceNameKey(viewedRace))} />}
     </main>
+    <PwaPanel blockUpdate={blockUpdate} applying={applyingUpdate} message={updateMessage} onApply={worker => void update(worker)} />
   </>
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+void startApp(() => createRoot(document.getElementById('root')!).render(<App />))

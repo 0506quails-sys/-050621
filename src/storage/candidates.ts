@@ -1,4 +1,4 @@
-import type { OpponentCandidate } from '../domain/candidates'
+import { candidateRequests, type OpponentCandidate } from '../domain/candidates'
 import { buildPersonalization } from '../domain/personalization'
 import { SETTINGS_ID } from '../domain/settings'
 import { simulateOpponent, SIMULATION_VERSION, simulationSettingsFor } from '../domain/simulation'
@@ -11,6 +11,10 @@ const PROBLEMS = 'problemSets'
 const SETTINGS = 'appSettings'
 const RACES = 'raceSessions'
 
+function newestFirst(a: OpponentCandidate, b: OpponentCandidate) {
+  return b.createdAt - a.createdAt || a.id.localeCompare(b.id)
+}
+
 export interface CandidateRepository {
   candidates(): Promise<OpponentCandidate[]>
   generateCandidates(problemId: string, expected: number): Promise<OpponentCandidate[]>
@@ -19,6 +23,8 @@ export interface CandidateRepository {
 }
 
 export function candidateRepository(open: () => Promise<IDBDatabase>, createId: () => string, now: () => number): CandidateRepository {
+  const startRequest = candidateRequests()
+  const replacements = new Map<string, IDBTransaction>()
   return {
     async candidates() {
       const transaction = (await open()).transaction(CANDIDATES, 'readonly')
@@ -26,34 +32,53 @@ export function candidateRepository(open: () => Promise<IDBDatabase>, createId: 
       return afterRead(transaction, request, () => {
         const items: unknown[] = request.result
         if (!items.every(validCandidate)) throw new DOMException('Invalid candidate', 'DataValidationError')
-        return items.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+        return items.sort(newestFirst)
       })
     },
     async generateCandidates(problemId, expected) {
       if (!Number.isSafeInteger(expected) || expected <= 0) throw new Error('전체 예상 시간을 확인하세요.')
-      const transaction = (await open()).transaction([PROBLEMS, SETTINGS, RACES, CANDIDATES], 'readwrite')
-      const problem = transaction.objectStore(PROBLEMS).get(problemId)
-      const settings = transaction.objectStore(SETTINGS).get(SETTINGS_ID)
-      const history = transaction.objectStore(RACES).getAll()
-      return afterRead(transaction, history, () => {
-        const sessions: unknown[] = history.result
-        if (!validProblem(problem.result) || !validSettings(settings.result) || !sessions.every(validRace)) {
-          throw new DOMException('Invalid simulation inputs', 'DataValidationError')
-        }
-        const snapshot = settings.result
-        const personalization = { enabled: snapshot.personalizationEnabled ?? true,
-          model: buildPersonalization(problem.result.subject, sessions) }
-        const configuration = simulationSettingsFor(snapshot, SIMULATION_VERSION)
-        const seeds = crypto.getRandomValues(new Uint32Array(3))
+      const isLatest = startRequest(problemId)
+      try { replacements.get(problemId)?.abort() } catch { /* The earlier replacement already finished. */ }
+      const database = await open()
+      if (!isLatest()) return []
+      const transaction = database.transaction([PROBLEMS, SETTINGS, RACES, CANDIDATES], 'readwrite')
+      replacements.set(problemId, transaction)
+      try {
+        const problem = transaction.objectStore(PROBLEMS).get(problemId)
+        const settings = transaction.objectStore(SETTINGS).get(SETTINGS_ID)
+        const history = transaction.objectStore(RACES).getAll()
         const store = transaction.objectStore(CANDIDATES)
-        return Array.from(seeds, seed => {
-          const candidate: OpponentCandidate = { id: createId(), recordVersion: 1, createdAt: now(),
-            settingsSnapshot: snapshot, plan: simulateOpponent(problem.result, expected, seed, configuration, personalization) }
-          if (!validCandidate(candidate)) throw new DOMException('Invalid candidate', 'DataValidationError')
-          store.add(candidate)
-          return candidate
+        const existing = store.getAll()
+        return await afterRead(transaction, existing, () => {
+          const sessions: unknown[] = history.result
+          const previous: unknown[] = existing.result
+          if (!validProblem(problem.result) || !validSettings(settings.result)
+            || !sessions.every(validRace) || !previous.every(validCandidate)) {
+            throw new DOMException('Invalid simulation data', 'DataValidationError')
+          }
+          const snapshot = settings.result
+          const personalization = { enabled: snapshot.personalizationEnabled ?? true,
+            model: buildPersonalization(problem.result.subject, sessions) }
+          const configuration = simulationSettingsFor(snapshot, SIMULATION_VERSION)
+          const seeds = crypto.getRandomValues(new Uint32Array(3))
+          const generated = Array.from(seeds, seed => {
+            const candidate: OpponentCandidate = { id: createId(), recordVersion: 1, createdAt: now(),
+              settingsSnapshot: snapshot, plan: simulateOpponent(problem.result, expected, seed, configuration, personalization) }
+            if (!validCandidate(candidate)) throw new DOMException('Invalid candidate', 'DataValidationError')
+            return candidate
+          })
+          for (const candidate of previous) {
+            if (candidate.plan.problemSet.id === problemId) store.delete(candidate.id)
+          }
+          for (const candidate of generated) store.add(candidate)
+          return generated.sort(newestFirst)
         })
-      })
+      } catch (error) {
+        if (!isLatest()) return []
+        throw error
+      } finally {
+        if (replacements.get(problemId) === transaction) replacements.delete(problemId)
+      }
     },
     async personalizationEnabled() {
       const transaction = (await open()).transaction(SETTINGS, 'readonly')

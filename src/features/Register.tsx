@@ -1,12 +1,12 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { expectedSeconds, type ProblemSet } from '../domain/problems'
 import { parseInput, MAX_BYTES } from '../validation/input'
 import { storageMessage, type Repository } from '../storage/repository'
 import { ProblemInfo, QuestionTable } from './Problems'
 import { sampleJson } from './sample'
 
-export function Register({ repository, onSaved, beginWrite, endWrite }: {
-  repository: Repository; onSaved: (record: ProblemSet) => void; beginWrite?: () => boolean; endWrite?: () => void
+export function Register({ repository, onSaved, beginWrite, endWrite, onDirtyChange }: {
+  repository: Repository; onSaved: (record: ProblemSet) => void; beginWrite?: () => boolean; endWrite?: () => void; onDirtyChange?: (dirty: boolean) => void
 }) {
   const [source, setSource] = useState('')
   const [result, setResult] = useState<ReturnType<typeof parseInput>>()
@@ -21,6 +21,10 @@ export function Register({ repository, onSaved, beginWrite, endWrite }: {
   const fileSequence = useRef(0)
   const timeInput = useRef<HTMLInputElement>(null)
   const preview = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    onDirtyChange?.(reading || source !== '' || minutes !== '' || seconds !== '0')
+  }, [onDirtyChange, reading, source, minutes, seconds])
 
   function setInput(value: string) {
     fileSequence.current++

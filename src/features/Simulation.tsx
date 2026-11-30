@@ -14,6 +14,8 @@ export interface SimulationDraft {
   minutes: string
   seconds: string
   candidateId?: string
+  dirty?: boolean
+  savedTime?: { minutes: string; seconds: string }
 }
 
 const probabilityFormat = new Intl.NumberFormat('ko-KR', { style: 'percent', maximumFractionDigits: 2 })
@@ -44,7 +46,7 @@ function PlanPreview({ plan, name }: { plan: SimulationPlan; name: string }) {
   </section>
 }
 
-export function Simulation({ record, draft, candidates, races, enabled, disabled, activeRace,
+export function Simulation({ record, draft, candidates, races, enabled, disabled, generating, activeRace,
   onChange, onGenerate, onPrepare, onToggle, onResume, opponentName }: {
   record: ProblemSet
   draft?: SimulationDraft
@@ -53,21 +55,31 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
   races: RaceSession[]
   enabled: boolean
   disabled: boolean
+  generating: boolean
   activeRace: boolean
   onChange: (draft: SimulationDraft) => void
-  onGenerate: (expected: number) => Promise<OpponentCandidate[] | undefined>
+  onGenerate: (expected: number) => Promise<void>
   onPrepare: (id: string, expected: number) => Promise<void>
   onToggle: (enabled: boolean) => Promise<void>
   onResume: () => void
 }) {
   const [error, setError] = useState('')
   const model = useMemo(() => buildPersonalization(record.subject, races), [record.subject, races])
-  const input = draft ?? {
-    minutes: String(Math.floor(record.defaultExpectedSeconds / 60)),
-    seconds: String(record.defaultExpectedSeconds % 60),
+  const candidateTime = candidates[0]?.plan
+  const suggested = candidateTime && sameStoredValue(record, candidateTime.problemSet)
+    ? candidateTime.expectedSeconds : record.defaultExpectedSeconds
+  const defaultTime = { minutes: String(Math.floor(suggested / 60)), seconds: String(suggested % 60) }
+  const input: SimulationDraft = draft ?? defaultTime
+  const selected = candidates.find(candidate => candidate.id === input.candidateId)
+  const preview = selected ?? candidates[0]
+  const plan = preview?.plan
+
+  function editTime(field: 'minutes' | 'seconds', value: string) {
+    setError('')
+    const next = { ...input, [field]: value }
+    const saved = input.savedTime ?? defaultTime
+    onChange({ ...next, dirty: next.minutes !== saved.minutes || next.seconds !== saved.seconds })
   }
-  const selected = candidates.find(candidate => candidate.id === input.candidateId) ?? candidates[0]
-  const plan = selected?.plan
   const changed = plan && (Number(input.minutes) !== Math.floor(plan.expectedSeconds / 60) ||
     Number(input.seconds) !== plan.expectedSeconds % 60 ||
     !/^\d+$/.test(input.minutes) || !/^\d+$/.test(input.seconds) || !sameStoredValue(record, plan.problemSet))
@@ -85,8 +97,7 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
   function generate(event: FormEvent) {
     event.preventDefault()
     void attempt(async () => {
-      const created = await onGenerate(expectedSeconds(input.minutes, input.seconds))
-      if (created?.length) onChange({ ...input, candidateId: created[0].id })
+      await onGenerate(expectedSeconds(input.minutes, input.seconds))
     })
   }
 
@@ -96,7 +107,7 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
     <section className="panel">
       <h2>개인화 · {record.subject}</h2>
       <label className="restore-check">
-        <input type="checkbox" checked={enabled} disabled={disabled}
+        <input type="checkbox" checked={enabled} disabled={disabled || generating}
           onChange={event => void attempt(() => onToggle(event.target.checked))} />새 후보에 개인화 사용
       </label>
       <p>반영한 경쟁: 정상 완료 기록 {enabled ? model.sampleCount : 0}회</p>
@@ -119,15 +130,16 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
       <p className="muted">선택한 상대에 적용할 시간을 입력하세요.</p>
       <div className="time-fields">
         <label>분<input inputMode="numeric" value={input.minutes} disabled={disabled}
-          onChange={event => { setError(''); onChange({ ...input, minutes: event.target.value }) }} /></label>
+          onChange={event => editTime('minutes', event.target.value)} /></label>
         <label>초<input inputMode="numeric" value={input.seconds} disabled={disabled}
-          onChange={event => { setError(''); onChange({ ...input, seconds: event.target.value }) }} /></label>
+          onChange={event => editTime('seconds', event.target.value)} /></label>
       </div>
       <button className="primary" type="submit" disabled={disabled}>시뮬레이션 생성</button>
+      {generating && <p role="status">후보를 저장하는 중…</p>}
     </form>
     {error && <p className="error" role="alert">{error}</p>}
     {candidates.length > 0 && <section className="panel">
-      <fieldset className="candidate-list" disabled={disabled}>
+      <fieldset className="candidate-list" disabled={disabled || generating}>
         <legend>상대 후보 비교</legend>
         <p>시작 전에 계산한 상대 결과이며 선택하면 그대로 경쟁합니다.</p>
         <table className="candidate-table" role="table" aria-label="상대 후보">
@@ -158,11 +170,11 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
       </fieldset>
       {changed && <p className="warning" role="status">이전 입력 기준의 후보입니다. 문제나 예상 시간이 바뀌면 후보를 다시 생성하세요.</p>}
       {activeRace ? <button type="button" disabled={disabled} onClick={onResume}>경쟁 이어하기</button> :
-        <button type="button" className="primary" disabled={disabled || changed || !selected}
+        <button type="button" className="primary" disabled={disabled || generating || changed || !selected}
           onClick={() => void attempt(() => onPrepare(selected!.id, expectedSeconds(input.minutes, input.seconds)))}>
           이 상대와 경쟁 준비
         </button>}
     </section>}
-    {selected && <PlanPreview plan={selected.plan} name={opponentName(candidateNameKey(selected.id))} />}
+    {preview && <PlanPreview plan={preview.plan} name={opponentName(candidateNameKey(preview.id))} />}
   </>
 }
