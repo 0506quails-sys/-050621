@@ -1,7 +1,9 @@
 import { useOpponentNames, raceNameKey } from './features/opponentNames'
-import { formatDuration } from './features/presentation'
+import { formatDuration, formatRecordDate, outcomeLabels, scoreNumber } from './features/presentation'
 import { candidateRequests, type OpponentCandidate } from './domain/candidates'
 import { isActive, type RaceSession } from './domain/race'
+import type { RewardSummary } from './domain/rewards'
+import { RewardGoal, Rewards } from './features/Rewards'
 import { RaceRecord, RaceView, raceLabels } from './features/Race'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -30,6 +32,10 @@ function App() {
   const [generating, setGenerating] = useState(false)
   const [registerDirty, setRegisterDirty] = useState(false)
   const [restoreDirty, setRestoreDirty] = useState(false)
+  const [rewardDirty, setRewardDirty] = useState(false)
+  const [rewards, setRewards] = useState<RewardSummary>()
+  const [rewardError, setRewardError] = useState('')
+  const rewardRead = useRef(0)
   const [applyingUpdate, setApplyingUpdate] = useState(false)
   const [updateMessage, setUpdateMessage] = useState('')
   const [writing, setWriting] = useState(false)
@@ -46,6 +52,23 @@ function App() {
   const [exporting, setExporting] = useState(false)
   const exportLock = useRef(false)
   const main = useRef<HTMLElement>(null)
+
+  async function refreshRewards() {
+    const request = ++rewardRead.current
+    try {
+      const current = await repository.rewards()
+      if (request === rewardRead.current) { setRewards(current); setRewardError('') }
+    } catch (error) {
+      if (request === rewardRead.current) setRewardError(storageMessage(error))
+    }
+  }
+
+  useEffect(() => {
+    void refreshRewards()
+    const refresh = () => void refreshRewards()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [page, reload])
 
   useEffect(() => {
     let active = true
@@ -129,6 +152,7 @@ function App() {
   }
 
   function onRaceChanged(race: RaceSession) {
+    if (race.status === 'completed') void refreshRewards()
     setRaces(previous => {
       const existing = previous?.find(item => item.id === race.id)
       if (existing && existing.revision > race.revision) return previous
@@ -180,13 +204,15 @@ function App() {
     if (!writePending.current && !updatePending.current) navigation.show(destination)
   }
 
+  const goHome = () => navigate({ kind: 'home' })
+
   const problemPage = page.kind === 'detail' || page.kind === 'simulation'
   const record = problemPage ? records?.find(item => item.id === page.id) : undefined
   const activeRace = races?.find(race => isActive(race.status))
   const viewedRace = page.kind === 'race' ? races?.find(item => item.id === page.id) : undefined
   const mountedRace = activeRace ?? viewedRace
   const blockUpdate = !records || !races || Boolean(listError || raceError || activeRace)
-    || writing || generating || exporting || registerDirty || restoreDirty || Array.from(drafts.values()).some(draft => draft.dirty)
+    || writing || generating || exporting || registerDirty || restoreDirty || rewardDirty || Array.from(drafts.values()).some(draft => draft.dirty)
 
   async function update(worker: ServiceWorker) {
     if (blockUpdate || updatePending.current || writePending.current || pendingCandidates.current || exportLock.current) return
@@ -252,6 +278,13 @@ function App() {
             <button type="button" className="primary" disabled={writing} onClick={() => navigate({ kind: 'register' })}>새 문제 세트</button>
           </div>
         </div>
+        <section className="panel wallet-summary">
+          <div><h2>{rewards && !rewardError ? `보유 포인트 ${rewards.balance}P` : '보상 포인트'}</h2>
+            {rewardError && <p role="alert" className="error">{rewardError}</p>}
+            <RewardGoal summary={rewardError ? undefined : rewards} />
+          </div>
+          <button type="button" disabled={writing} onClick={() => navigate({ kind: 'rewards' })}>내 보상</button>
+        </section>
         {raceError && <p role="alert" className="error">{raceError}</p>}
         {activeRace && <section className="panel">
           <p>{activeRace.plan.problemSet.title} · {opponentName(raceNameKey(activeRace))} · {raceLabels[activeRace.status]}</p>
@@ -270,6 +303,10 @@ function App() {
             <p className="expected"><strong>기본 예상 시간</strong> {formatDuration(record.defaultExpectedSeconds)}</p>
           </li>)}</ul>}
       </>}
+      <div hidden={page.kind !== 'rewards'}>
+        <Rewards repository={repository} summary={rewardError ? undefined : rewards} loadError={rewardError} writing={writing}
+          beginWrite={beginWrite} endWrite={endWrite} refresh={refreshRewards} onDirty={setRewardDirty} />
+      </div>
       <div hidden={page.kind !== 'restore'}>
         <Restore repository={repository} onExport={download} exporting={exporting} available={Boolean(records) && !listError}
           beginWrite={beginWrite} endWrite={endWrite} onDirtyChange={setRestoreDirty} onRestored={() => {
@@ -325,7 +362,14 @@ function App() {
           <ul className="cards">{races.filter(race => !isActive(race.status)).map(race => <li className="panel card" key={race.id}>
             <h2><button type="button" className="plain" disabled={writing}
               onClick={() => navigate({ kind: 'race', id: race.id })}>{race.plan.problemSet.title}</button></h2>
-            <p>{opponentName(raceNameKey(race))} · {raceLabels[race.status]} · {new Date(race.finishedAt!).toLocaleString('ko-KR')}</p>
+            <p>{opponentName(raceNameKey(race))} · <span className={`race-outcome ${race.result?.outcome ?? 'cancelled'}`}>
+              {outcomeLabels[race.result?.outcome ?? 'cancelled']}
+            </span></p>
+            {race.result && <p className="record-scores"><span>내 총점 <strong>{scoreNumber.format(race.result.user.total)}</strong></span>
+              <span>상대 총점 <strong>{scoreNumber.format(race.result.opponent.total)}</strong></span></p>}
+            <time className="muted" dateTime={new Date(race.startedAt ?? race.preparedAt).toISOString()}>
+              {formatRecordDate(race.startedAt ?? race.preparedAt)}
+            </time>
           </li>)}</ul>}
       </>}
       {page.kind === 'race' && !viewedRace && <p role={raceError || races ? 'alert' : 'status'}>
@@ -333,9 +377,10 @@ function App() {
       </p>}
       {mountedRace && <div hidden={viewedRace?.id !== mountedRace.id}>
         <RaceView key={mountedRace.id} race={mountedRace} opponent={opponentName(raceNameKey(mountedRace))} repository={repository} onChanged={onRaceChanged}
-          beginWrite={beginWrite} endWrite={endWrite} writing={writing} />
+          beginWrite={beginWrite} endWrite={endWrite} writing={writing} shown={viewedRace?.id === mountedRace.id}
+          onHome={goHome} rewards={rewardError ? undefined : rewards} />
       </div>}
-      {viewedRace && mountedRace?.id !== viewedRace.id && <RaceRecord race={viewedRace} opponent={opponentName(raceNameKey(viewedRace))} />}
+      {viewedRace && mountedRace?.id !== viewedRace.id && <RaceRecord race={viewedRace} opponent={opponentName(raceNameKey(viewedRace))} onHome={goHome} />}
     </main>
     <PwaPanel blockUpdate={blockUpdate} applying={applyingUpdate} message={updateMessage} onApply={worker => void update(worker)} />
   </>

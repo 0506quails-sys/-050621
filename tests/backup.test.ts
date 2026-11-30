@@ -10,7 +10,7 @@ test('accepts the original export from stage 1', () => {
 
 test.each([
   [{ appIdentifier: 'another-app' }, 'appIdentifier'],
-  [{ backupFormatVersion: 4 }, 'backupFormatVersion'],
+  [{ backupFormatVersion: 5 }, 'backupFormatVersion'],
   [{ databaseSchemaVersion: 2 }, 'databaseSchemaVersion'],
   [{ exportedAt: '2026-02-30T00:00:00.000Z' }, 'exportedAt'],
   [{ data: undefined }, 'data'],

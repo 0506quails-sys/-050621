@@ -1,6 +1,7 @@
 import { sameStoredValue } from '../domain/backup'
 import { CANDIDATES } from './candidates'
 import { RACE_VERSION, SCORE_VERSION, transitionRace, type ClockSignal, type RaceAction, type RaceSession } from '../domain/race'
+import { REWARDS, victoryCredit } from '../domain/rewards'
 import { validCandidate, validRace } from '../validation/race'
 import { validProblem } from '../validation/records'
 import { afterRead } from './transaction'
@@ -68,14 +69,19 @@ export function raceRepository(open: () => Promise<IDBDatabase>, createId: () =>
       })
     },
     async updateRace(id, revision, action, at, signal) {
-      const transaction = (await open()).transaction(RACES, 'readwrite')
+      const canAward = action.type === 'grade' || action.type === 'observe'
+      const transaction = (await open()).transaction(canAward ? [RACES, REWARDS] : RACES, 'readwrite')
       const store = transaction.objectStore(RACES)
       const request = store.get(id)
       return afterRead(transaction, request, () => {
         const current = readRace(request.result)
         if (current.revision !== revision) throw new RaceChangedError()
         const next = transitionRace(current, action, at ?? now(), signal)
-        if (next !== current) store.put(readRace(next))
+        if (next !== current) {
+          store.put(readRace(next))
+          const credit = victoryCredit(next)
+          if (credit) transaction.objectStore(REWARDS).put(credit)
+        }
         return next
       })
     },

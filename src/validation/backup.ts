@@ -3,6 +3,8 @@ import { isActive, RACE_VERSION } from '../domain/race'
 import { validCandidate, validRace } from './race'
 import { APP_IDENTIFIER } from '../domain/settings'
 import { isObject } from './input'
+import { REWARDS } from '../domain/rewards'
+import { validRewards } from './rewards'
 import { isUtc, validProblem, validSettings } from './records'
 
 export const MAX_BACKUP_BYTES = 32 * 1024 * 1024
@@ -31,7 +33,7 @@ export function validateBackup(raw: unknown): ValidatedBackup {
     invalid('appIdentifier', '풀이 노트에서 내보낸 데이터 백업 JSON을 선택하세요.')
   }
   const version = raw.backupFormatVersion
-  if (version !== 1 && version !== 2 && version !== 3) invalid('backupFormatVersion', '지원하지 않는 백업 버전입니다. 백업을 만든 앱의 버전을 확인하세요.')
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4) invalid('backupFormatVersion', '지원하지 않는 백업 버전입니다. 백업을 만든 앱의 버전을 확인하세요.')
   const envelope = fields(raw, [
     'appIdentifier', 'backupFormatVersion', 'databaseSchemaVersion', 'appVersion', 'exportedAt', 'scope', 'data',
   ], '$')
@@ -44,6 +46,7 @@ export function validateBackup(raw: unknown): ValidatedBackup {
   const stores = ['problemSets', 'appSettings']
   if (version >= 2) stores.push('raceSessions')
   if (version >= 3) stores.push('opponentCandidates')
+  if (version >= 4) stores.push(REWARDS)
   const data = fields(envelope.data, stores, 'data')
   if (!Array.isArray(data.problemSets) || data.problemSets.length > MAX_BACKUP_SETS) {
     invalid('data.problemSets', '문제 세트 배열은 최대 10,000개까지 읽을 수 있습니다.')
@@ -86,15 +89,20 @@ export function validateBackup(raw: unknown): ValidatedBackup {
       ids.add(candidate.id)
     }
   }
+  if (version >= 4 && !validRewards(data.rewards, data.raceSessions as BackupEnvelope['data']['raceSessions'])) {
+    invalid('data.rewards', '보상 기록, 적립 ID 또는 교환 잔액이 올바르지 않습니다.')
+  }
   const counts = ['stores', 'problemSetCount', 'appSettingsCount']
   if (version >= 2) counts.push('raceSessionCount')
   if (version >= 3) counts.push('opponentCandidateCount')
+  if (version >= 4) counts.push('rewardRecordCount')
   const scope = fields(envelope.scope, counts, 'scope')
   if (!Array.isArray(scope.stores) || scope.stores.length !== stores.length ||
       !stores.every(store => (scope.stores as unknown[]).includes(store)) ||
       scope.problemSetCount !== data.problemSets.length || scope.appSettingsCount !== data.appSettings.length ||
       (version >= 2 && scope.raceSessionCount !== (data.raceSessions as unknown[]).length) ||
-      (version >= 3 && scope.opponentCandidateCount !== (data.opponentCandidates as unknown[]).length)) {
+      (version >= 3 && scope.opponentCandidateCount !== (data.opponentCandidates as unknown[]).length) ||
+      (version >= 4 && scope.rewardRecordCount !== (data.rewards as unknown[]).length)) {
     invalid('scope', '백업에 표시된 저장 범위와 실제 데이터가 다릅니다. 원본 백업을 선택하세요.')
   }
   return { envelope: envelope as unknown as BackupEnvelope }

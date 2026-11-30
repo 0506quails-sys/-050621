@@ -30,3 +30,8 @@ export function nextRaceDisplayTick(race: RaceSession, wall: number) {
   return boundary === undefined ? wholeSecond :
     Math.min(wholeSecond, Math.max(1, Math.ceil(boundary * 1000 - elapsed)))
 }
+
+export const outcomeLabels = { win: '승리', loss: '패배', tie: '무승부', cancelled: '중단' } as const
+export const scoreNumber = new Intl.NumberFormat('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const dateTime = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
+export const formatRecordDate = (at: number) => dateTime.format(at)

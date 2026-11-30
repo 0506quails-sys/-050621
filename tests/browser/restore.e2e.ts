@@ -49,7 +49,7 @@ test('restores the original v1 file and skips the downloaded file on reimport', 
   await expect(page.getByText(/추가 1개/)).toBeVisible()
   const current = await download(page)
   expect(current.filename).toMatch(/^study-pace-backup-.*\.json$/)
-  expect(JSON.parse(current.raw.toString()).data).toEqual({ ...JSON.parse(baseline.toString()).data, raceSessions: [], opponentCandidates: [] })
+  expect(JSON.parse(current.raw.toString()).data).toEqual({ ...JSON.parse(baseline.toString()).data, raceSessions: [], opponentCandidates: [], rewards: [] })
   await chooseFile(page, current.raw)
   await expect(page.getByText('동일하여 건너뜀', { exact: true }).locator('..')).toContainText('1개')
   await confirm(page)

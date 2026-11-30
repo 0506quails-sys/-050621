@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-export type Route = { kind: 'home' | 'register' | 'restore' | 'history' } | { kind: 'detail' | 'simulation' | 'race'; id: string }
+export type Route = { kind: 'home' | 'register' | 'restore' | 'history' | 'rewards' } | { kind: 'detail' | 'simulation' | 'race'; id: string }
 const home: Route = { kind: 'home' }
 
 function readRoute(): Route {
@@ -8,6 +8,7 @@ function readRoute(): Route {
   if (hash === '#/register') return { kind: 'register' }
   if (hash === '#/restore') return { kind: 'restore' }
   if (hash === '#/history') return { kind: 'history' }
+  if (hash === '#/rewards') return { kind: 'rewards' }
   const match = /^#\/(detail|simulation|race-setup|race)\/([^/]+)$/.exec(hash)
   if (match) {
     try {

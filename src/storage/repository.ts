@@ -9,6 +9,9 @@ import type { ProblemInput, ProblemSet } from '../domain/problems'
 import { APP_IDENTIFIER, APP_VERSION, BACKUP_VERSION, DATABASE_VERSION, INITIAL_SETTINGS,
   PROBLEM_RECORD_VERSION, SETTINGS_ID, SETTINGS_RECORD_VERSION, type AppSettings } from '../domain/settings'
 import { validateBackup } from '../validation/backup'
+import { REWARDS, rewardBalance, victoryCredit } from '../domain/rewards'
+import { validRewards } from '../validation/rewards'
+import { rewardRepository, type RewardRepository } from './rewards'
 import { validProblem, validSettings } from '../validation/records'
 
 export const DB_NAME = APP_IDENTIFIER
@@ -40,7 +43,7 @@ export function storageMessage(error: unknown) {
   }
 }
 
-const BACKUP_STORES = [PROBLEMS, SETTINGS, RACES, CANDIDATES]
+const BACKUP_STORES = [PROBLEMS, SETTINGS, RACES, CANDIDATES, REWARDS]
 
 async function withBackupData<T>(db: IDBDatabase, mode: IDBTransactionMode,
   useData: (data: BackupData, transaction: IDBTransaction) => T): Promise<T> {
@@ -49,7 +52,8 @@ async function withBackupData<T>(db: IDBDatabase, mode: IDBTransactionMode,
   const settings = transaction.objectStore(SETTINGS).getAll()
   const races = transaction.objectStore(RACES).getAll()
   const candidates = transaction.objectStore(CANDIDATES).getAll()
-  return afterRead(transaction, candidates, () => {
+  const rewardRecords = transaction.objectStore(REWARDS).getAll()
+  return afterRead(transaction, rewardRecords, () => {
     const problemSets: unknown[] = problems.result
     const appSettings: unknown[] = settings.result
     const raceSessions: unknown[] = races.result
@@ -58,11 +62,13 @@ async function withBackupData<T>(db: IDBDatabase, mode: IDBTransactionMode,
         !raceSessions.every(validRace) || raceSessions.filter(race => isActive(race.status)).length > 1) {
       throw new DOMException('Invalid stored records', 'DataValidationError')
     }
-    return useData({ problemSets, appSettings, raceSessions, opponentCandidates }, transaction)
+    const rewards: unknown = rewardRecords.result
+    if (!validRewards(rewards, raceSessions)) throw new DOMException('Invalid reward records', 'DataValidationError')
+    return useData({ problemSets, appSettings, raceSessions, opponentCandidates, rewards }, transaction)
   })
 }
 
-function migrate(db: IDBDatabase, oldVersion: number) {
+function migrate(db: IDBDatabase, transaction: IDBTransaction, oldVersion: number) {
   if (oldVersion < 1) {
     db.createObjectStore(PROBLEMS, { keyPath: 'id' })
     db.createObjectStore(SETTINGS, { keyPath: 'id' }).add({
@@ -72,6 +78,19 @@ function migrate(db: IDBDatabase, oldVersion: number) {
   }
   if (oldVersion < 2) createRaceStore(db)
   if (oldVersion < 3) db.createObjectStore(CANDIDATES, { keyPath: 'id' })
+  if (oldVersion < 4) {
+    const rewards = db.createObjectStore(REWARDS, { keyPath: 'id' })
+    const request = transaction.objectStore(RACES).openCursor()
+    request.onsuccess = () => {
+      const cursor = request.result
+      if (!cursor) return
+      if (validRace(cursor.value)) {
+        const credit = victoryCredit(cursor.value)
+        if (credit) rewards.add(credit)
+      }
+      cursor.continue()
+    }
+  }
 }
 
 // A persisted UUID uses Web Crypto even on an HTTP origin with getRandomValues only.
@@ -85,7 +104,7 @@ function createId() {
     hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
-export function createRepository(factory?: IDBFactory, now = Date.now): Repository & RestoreRepository & RaceRepository & CandidateRepository {
+export function createRepository(factory?: IDBFactory, now = Date.now): Repository & RestoreRepository & RaceRepository & CandidateRepository & RewardRepository {
   let connection: Promise<IDBDatabase> | undefined
 
   function open() {
@@ -105,7 +124,7 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
           return
         }
         try {
-          migrate(request.result, event.oldVersion)
+          migrate(request.result, request.transaction!, event.oldVersion)
         } catch (error) {
           request.transaction!.abort()
           reject(error)
@@ -136,6 +155,7 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
   return {
     ...raceRepository(open, createId, now),
     ...candidateRepository(open, createId, now),
+    ...rewardRepository(open, createId, now),
     async list() {
       const db = await open()
       const transaction = db.transaction(PROBLEMS, 'readonly')
@@ -160,7 +180,7 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
       return withBackupData(await open(), 'readonly', data => ({
         appIdentifier: APP_IDENTIFIER, appVersion: APP_VERSION, backupFormatVersion: BACKUP_VERSION,
         databaseSchemaVersion: DATABASE_VERSION, exportedAt: new Date().toISOString(),
-        scope: { stores: [...BACKUP_STORES], problemSetCount: data.problemSets.length, appSettingsCount: data.appSettings.length, raceSessionCount: data.raceSessions!.length, opponentCandidateCount: data.opponentCandidates!.length },
+        scope: { stores: [...BACKUP_STORES], problemSetCount: data.problemSets.length, appSettingsCount: data.appSettings.length, raceSessionCount: data.raceSessions!.length, opponentCandidateCount: data.opponentCandidates!.length, rewardRecordCount: data.rewards!.length },
         data,
       }))
     },
@@ -185,6 +205,23 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
         if ([...(data.raceSessions ?? []), ...current.raceAdditions].filter(race => isActive(race.status)).length > 1) {
           throw new Error('활성 경쟁이 둘 이상 생기는 백업입니다. 기존 경쟁을 마친 뒤 다시 시도하세요.')
         }
+        if (current.rewardConflict) throw new Error('같은 교환 ID에 서로 다른 내역이 있습니다. 현재 데이터를 유지했습니다.')
+        const existingCredits = new Set([...data.rewards!, ...current.rewardAdditions].map(record => record.id))
+        const acceptedRaces = [...current.raceAdditions, ...raceReplacements.map(item => item.incoming)]
+        const credits = acceptedRaces.flatMap(race => {
+          const credit = victoryCredit(race)
+          return credit && !existingCredits.has(credit.id) ? [credit] : []
+        })
+        const rewardAdditions = [...current.rewardAdditions, ...credits]
+        const mergedRewards = [...data.rewards!, ...rewardAdditions]
+        rewardBalance(mergedRewards)
+        const mergedRaces = new Map(data.raceSessions!.map(race => [race.id, race]))
+        for (const race of acceptedRaces) mergedRaces.set(race.id, race)
+        if (!validRewards(mergedRewards, [...mergedRaces.values()])) {
+          throw new Error('승리 적립 내역과 선택한 경쟁 기록이 맞지 않습니다. 현재 데이터를 유지했습니다.')
+        }
+        const rewards = transaction.objectStore(REWARDS)
+        for (const record of rewardAdditions) rewards.add(record)
         const candidates = transaction.objectStore(CANDIDATES)
         for (const candidate of current.candidateAdditions) candidates.add(candidate)
         const races = transaction.objectStore(RACES)
@@ -203,6 +240,7 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
           added: current.additions.length, replaced: replacements.length,
           identical: current.identicalCount, kept: current.conflicts.length - replacements.length,
           settingsChanged, completedAt: '',
+          rewards: { added: rewardAdditions.length, kept: current.rewardKept },
           candidates: { added: current.candidateAdditions.length, identical: current.candidateIdentical,
             kept: current.candidateKept },
           races: { added: current.raceAdditions.length, replaced: raceReplacements.length,

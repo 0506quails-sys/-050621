@@ -184,6 +184,11 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
         <h3>상대 후보</h3>
         <p>추가 {plan.candidateAdditions.length}개 · 동일 {plan.candidateIdentical}개 · 현재 후보 유지 {plan.candidateKept}개</p>
       </>}
+      {Boolean(plan.backup.envelope.data.rewards?.length) && <>
+        <h3>보상과 포인트</h3>
+        <p>새 보상 항목과 포인트 내역 {plan.rewardAdditions.length}개 · 현재 보상 설정 유지 {plan.rewardKept}개</p>
+        {plan.rewardConflict && <p role="alert" className="error">같은 교환 ID에 서로 다른 내역이 있어 이 백업을 복원할 수 없습니다.</p>}
+      </>}
       <label className="restore-check">
         <input type="checkbox" checked={applySettings} disabled={busy || confirming}
           onChange={event => setApplySettings(event.target.checked)} />
@@ -201,7 +206,7 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
           <button type="button" onClick={discard}>복원 취소</button>
         </div>
       </div> : <div className="actions">
-        <button type="button" className="primary" disabled={busy} onClick={() => {
+        <button type="button" className="primary" disabled={busy || plan.rewardConflict} onClick={() => {
           setPhase('confirming')
           requestAnimationFrame(() => confirmation.current?.focus())
         }}>복원 확인</button>
@@ -215,6 +220,8 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
         <p>경쟁 기록 · 추가 {result.races.added}개 · 바꾼 항목 {result.races.replaced}개 · 동일 {result.races.identical}개 · 유지 {result.races.kept}개</p>}
       {Object.values(result.candidates).some(count => count > 0) &&
         <p>상대 후보 · 추가 {result.candidates.added}개 · 동일 {result.candidates.identical}개 · 유지 {result.candidates.kept}개</p>}
+      {result.rewards && result.rewards.added + result.rewards.kept > 0 &&
+        <p>보상과 포인트 · 추가 {result.rewards.added}개 · 현재 보상 설정 유지 {result.rewards.kept}개</p>}
       <p>{result.settingsChanged ? '백업의 설정을 적용했습니다.' : '현재 설정을 유지했습니다.'}</p>
       <p>완료 시각 <time dateTime={result.completedAt}>{localTime(result.completedAt)}</time></p>
     </section>}

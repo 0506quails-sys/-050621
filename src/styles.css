@@ -39,7 +39,7 @@ button:not(:disabled):hover, .file-button:hover { text-decoration: underline; }
 .file-button { position: relative; display: inline-flex; align-items: center; }
 .file-button input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .field-label, .time-fields label { display: block; font-weight: 700; margin: 12px 0 6px; }
-textarea, .time-fields input { border: 1px solid #879ab6; border-radius: 8px; background: #f9fbfd; color: inherit; padding: 10px; width: 100%; }
+textarea, .time-fields input, .reward-form input { border: 1px solid #879ab6; border-radius: 8px; background: #f9fbfd; color: inherit; padding: 10px; width: 100%; }
 textarea { resize: vertical; margin-bottom: 10px; font-family: ui-monospace, monospace; }
 .time-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 126px)); gap: 12px; margin-bottom: 14px; }
 .time-fields input { display: block; margin-top: 4px; min-height: 44px; }
@@ -131,3 +131,39 @@ button.back-button { padding-inline: 12px; }
 }
 .app-footer summary { cursor: pointer; padding-block: .75rem; }
 .update-panel { margin-bottom: 1rem; }
+
+.wallet-summary, .record-scores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  align-items: center;
+}
+.wallet-summary { justify-content: space-between; }
+.wallet-summary > div { min-width: 0; }
+.wallet-summary h2 { margin: 0; }
+.reward-goal, .reward-items, .opponent-notice { overflow-wrap: anywhere; }
+.reward-goal { margin-bottom: .5rem; }
+.reward-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.reward-form label { display: block; margin-bottom: .75rem; }
+.reward-form label input { display: block; margin-top: .35rem; min-height: 44px; }
+.reward-items { list-style: none; padding: 0; }
+.reward-items li + li { border-top: 1px solid #d7e0ef; padding-top: .75rem; margin-top: .75rem; }
+.reward-items h3 { margin: .25rem 0 .55rem; }
+.reward-confirm { border-color: #8ba3d5; }
+.race-outcome { display: inline-block; padding: .12em .62em; border-radius: .5rem; font-weight: 750; }
+.race-outcome.win { background: #e3f4e9; color: #1d5838; }
+.race-outcome.loss { background: #ffe9e8; color: #872e2b; }
+.race-outcome.tie { background: #e8eefc; color: #304778; }
+.race-outcome.cancelled { background: #e9edf2; color: #3f4d63; }
+.result-actions { margin-block: 1.25rem; }
+.result-actions button { width: min(100%, 20rem); }
+.reward-credit { color: #1d5838; }
+.opponent-race { background: #edf2ff; padding: .85rem 1rem; border-radius: .8rem; margin: .75rem 0; }
+.opponent-race h2 { margin: 0 0 .4rem; }
+.opponent-stats dd { font-weight: 750; font-size: 1.12rem; }
+.opponent-notice { margin: .65rem 0 .2rem; font-weight: 700; animation: opponent-notice-in 180ms ease-out; }
+@keyframes opponent-notice-in {
+  from { opacity: .4; transform: translateY(.2rem); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) { .opponent-notice { animation: none; } }
