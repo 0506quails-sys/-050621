@@ -34,21 +34,38 @@ test('progress changes at exact boundaries, including a stall, and clamps finish
   expect(opponentProgress(plan, plan.totalSeconds)).toEqual({ completed: 3, status: '완료' })
 })
 
-test('finishing first freezes elapsed before grading and waits for the actual opponent', () => {
+test('finishing first freezes elapsed and fast-forwards without changing the original plan or score', () => {
   const ready = prepared()
   const start = origin + 8000
   const running = transitionRace(ready, { type: 'start' }, start)
   const grading = transitionRace(running, { type: 'complete' }, start + 750)
-  expect(grading.userElapsedSeconds).toBe(0.75)
+  expect(grading).toMatchObject({ userElapsedSeconds: 0.75, opponentFastForwarded: true })
+  expect(grading.plan).toBe(running.plan)
   expect(transitionRace(grading, { type: 'complete' }, start + 900)).toBe(grading)
-  const waiting = transitionRace(grading, { type: 'grade', text: '3-1', allCorrect: false }, start + 1000)
-  expect(waiting).toMatchObject({ status: 'waiting', wrong: ['3-1'] })
-  expect(waiting.result).toBeUndefined()
-  const opponentEnd = Math.ceil(start + waiting.plan.totalSeconds * 1000)
-  const finished = transitionRace(waiting, { type: 'observe' }, opponentEnd)
-  expect(finished).toMatchObject({ status: 'completed', result: { user: { seconds: 0.75, wrong: 1 } } })
+  const finished = transitionRace(grading, { type: 'grade', text: '3-1', allCorrect: false }, start + 1000)
+  expect(finished).toMatchObject({ status: 'completed', wrong: ['3-1'], startedAt: start, finishedAt: start + 1000,
+    result: { user: { seconds: 0.75, wrong: 1 }, opponent: { seconds: ready.plan.totalSeconds, wrong: ready.plan.wrongCount } } })
+  expect(finished.result).toEqual(scoreRace(0.75, 1, ready.plan))
   expect(validRace(finished)).toBe(true)
-  expect(transitionRace(finished, { type: 'grade', text: '1', allCorrect: false }, opponentEnd + 1000)).toBe(finished)
+  expect(transitionRace(finished, { type: 'grade', text: '1', allCorrect: false }, start + 1200)).toBe(finished)
+})
+
+test('recovers older grading and waiting states without changing pre-existing results', () => {
+  const running = transitionRace(prepared(), { type: 'start' }, origin)
+  const grading = transitionRace(running, { type: 'complete' }, origin + 1000)
+  const { opponentFastForwarded: _flag, ...old } = grading
+  expect(validRace(old)).toBe(true)
+  expect(transitionRace(old, { type: 'observe' }, origin + 2000)).toMatchObject({ opponentFastForwarded: true, status: 'grading' })
+  const waiting = { ...old, status: 'waiting' as const, draft: '01', wrong: ['01'] }
+  expect(validRace(waiting)).toBe(true)
+  const recovered = transitionRace(waiting, { type: 'observe' }, origin + 2000)
+  expect(recovered).toMatchObject({ opponentFastForwarded: true, status: 'completed', result: { user: { seconds: 1, wrong: 1 } } })
+  expect(validRace(recovered)).toBe(true)
+  const { activeKey: _key, ...archived } = waiting
+  const oldResult = { ...archived, status: 'completed' as const, finishedAt: origin + 60000,
+    clock: { observedAt: origin + 60000, events: [] }, result: scoreRace(1, 1, running.plan) }
+  expect(validRace(oldResult)).toBe(true)
+  expect(transitionRace(oldResult, { type: 'observe' }, origin + 61000)).toBe(oldResult)
 })
 
 test('opponent first does not stop the user, and scores zero misses, all misses, ties and negative totals', () => {
@@ -56,6 +73,7 @@ test('opponent first does not stop the user, and scores zero misses, all misses,
   const later = origin + 90000
   expect(transitionRace(running, { type: 'observe' }, later).status).toBe('running')
   const grading = transitionRace(running, { type: 'complete' }, later)
+  expect(grading.opponentFastForwarded).toBe(false)
   expect(() => transitionRace(grading, { type: 'grade', text: '', allCorrect: false }, later)).toThrow('전부 정답')
   expect(transitionRace(grading, { type: 'grade', text: '', allCorrect: true }, later + 500).result?.user)
     .toMatchObject({ seconds: 90, wrong: 0, total: -50 })
@@ -153,6 +171,7 @@ test('backs up active drafts and completed results, retains records on legacy re
   const open = await repo.updateRace(second.id, 0, { type: 'start' })
   const grade = await repo.updateRace(open.id, open.revision, { type: 'complete' }, origin + 100)
   const draft = await repo.updateRace(grade.id, grade.revision, { type: 'draft', text: '3-1' }, origin + 101)
+  expect(draft.opponentFastForwarded).toBe(true)
   const envelope = JSON.parse(JSON.stringify(await repo.backup()))
   const other = createRepository(new IDBFactory())
   await other.restore(await other.preview(validateBackup(envelope)), { ...keep, applySettings: true })

@@ -101,7 +101,7 @@ function validPlan(value: unknown, snapshot: AppSettings): value is SimulationPl
 export function validRace(value: unknown): value is RaceSession {
   if (!isObject(value) || !keys(value, ['id', 'recordVersion', 'revision', 'status', 'activeKey', 'plan', 'settingsSnapshot',
     'preparedAt', 'startedAt', 'userCompletedAt', 'userElapsedSeconds', 'draft', 'wrong', 'finishedAt',
-    'scoreVersion', 'result', 'clock', 'candidateId', 'opponentPlanExposed', 'testRecord']) ||
+    'scoreVersion', 'result', 'clock', 'candidateId', 'opponentPlanExposed', 'testRecord', 'opponentFastForwarded']) ||
     (value.recordVersion !== 1 && value.recordVersion !== RACE_VERSION) || value.scoreVersion !== SCORE_VERSION ||
     typeof value.id !== 'string' || !value.id.trim() || !statuses.includes(value.status as RaceStatus) ||
     typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
@@ -131,6 +131,8 @@ export function validRace(value: unknown): value is RaceSession {
     if (race.startedAt === undefined || race.userCompletedAt < race.startedAt ||
       race.userElapsedSeconds !== (race.userCompletedAt - race.startedAt) / 1000) return false
   } else if (race.userElapsedSeconds !== undefined || race.draft || race.wrong !== undefined) return false
+  if (race.opponentFastForwarded !== undefined && (race.userElapsedSeconds === undefined ||
+    race.opponentFastForwarded !== (race.userElapsedSeconds < race.plan.totalSeconds))) return false
   if (graded && race.wrong === undefined) return false
   if (race.wrong !== undefined) {
     if (!graded && race.status !== 'cancelled') return false
@@ -139,7 +141,8 @@ export function validRace(value: unknown): value is RaceSession {
     } catch { return false }
   }
   if (race.status === 'completed') {
-    return (race.finishedAt! - race.startedAt!) / 1000 >= race.plan.totalSeconds &&
+    return (race.opponentFastForwarded !== undefined ||
+      (race.finishedAt! - race.startedAt!) / 1000 >= race.plan.totalSeconds) &&
       sameStoredValue(race.result, scoreRace(race.userElapsedSeconds!, race.wrong!.length, race.plan))
   }
   return race.result === undefined

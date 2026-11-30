@@ -21,7 +21,7 @@ async function prepare(page: Page) {
   await expect(page.getByRole('heading', { name: '경쟁 계획 저장 완료' })).toBeVisible()
 }
 
-test('starts only after preparation, resumes, saves grading, and reveals one result after both finish', async ({ page }) => {
+test('starts only after preparation, resumes, fast-forwards, and reveals one result immediately after grading', async ({ page }) => {
   await page.clock.install({ time: new Date('2030-01-01T00:00:00Z') })
   await prepare(page)
   await page.reload()
@@ -38,6 +38,9 @@ test('starts only after preparation, resumes, saves grading, and reveals one res
   await expect(page.getByText('모의 정오답')).toHaveCount(0)
   await page.getByRole('button', { name: '내 풀이 완료' }).tap()
   await expect(page.getByRole('heading', { name: '채점', exact: true })).toBeVisible()
+  const opponent = page.getByText('경쟁자 상태', { exact: true }).locator('..').locator('dd')
+  await expect(opponent).toHaveText('완료')
+  await expect(page.getByText('남은 경쟁자 행동을 빨리감기했습니다.')).toBeVisible()
   const timer = page.getByText('내 경과 시간', { exact: true }).locator('..').locator('dd')
   const frozen = await timer.innerText()
   const draft = page.getByLabel('오답 문항 번호')
@@ -47,15 +50,14 @@ test('starts only after preparation, resumes, saves grading, and reveals one res
   await page.reload()
   await expect(draft).toHaveValue('3-1')
   await expect(timer).toHaveText(frozen)
+  await expect(opponent).toHaveText('완료')
   await draft.fill('3-1, 3-1')
   await page.getByRole('button', { name: '채점 확정' }).tap()
   await expect(page.getByRole('alert')).toContainText('중복')
   await draft.fill('3-1')
   await page.getByRole('button', { name: '채점 확정' }).tap()
-  await expect(page.getByText(/채점을 확정했습니다/)).toBeVisible()
-  await expect(page.getByRole('heading', { name: '경쟁 결과' })).toHaveCount(0)
-  await page.clock.fastForward(60000)
   await expect(page.getByRole('heading', { name: '경쟁 결과' })).toBeVisible()
+  await expect(page.getByText(/경쟁자 빨리감기 적용 · 원래 풀이 시간/)).toBeVisible()
   await expect(page.getByRole('row', { name: /오답 수와 비율/ })).toContainText('1/3')
   await page.reload()
   await expect(page.getByRole('heading', { name: '경쟁 결과' })).toBeVisible()
@@ -83,6 +85,9 @@ test('starts only after preparation, resumes, saves grading, and reveals one res
   expect(data.raceSessions).toHaveLength(1)
   const [race] = data.raceSessions
   expect(race.opponentPlanExposed).toBe(true)
+  expect(race.opponentFastForwarded).toBe(true)
+  expect(race.result.opponent.seconds).toBe(race.plan.totalSeconds)
+  expect((race.finishedAt - race.startedAt) / 1000).toBeLessThan(race.plan.totalSeconds)
   expect(race.plan).toEqual(data.opponentCandidates.find((item: { id: string }) => item.id === race.candidateId).plan)
   const profiles = data.opponentCandidates.map((item: { plan: { personalization: { enabled: boolean; model: { sampleCount: number } } } }) =>
     item.plan.personalization)

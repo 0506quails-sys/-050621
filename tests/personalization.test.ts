@@ -20,7 +20,9 @@ function legacy(id: string, problem = set): RaceSession {
     activeKey: 1, plan, settingsSnapshot: settings, preparedAt: origin, draft: '', clock: { observedAt: origin, events: [] } }
   race = transitionRace(race, { type: 'start' }, origin)
   race = transitionRace(race, { type: 'complete' }, origin + 60_000)
-  return transitionRace(race, { type: 'grade', text: problem.questions[0].number, allCorrect: false }, origin + 120_000)
+  const completed = transitionRace(race, { type: 'grade', text: problem.questions[0].number, allCorrect: false }, origin + 120_000)
+  delete completed.opponentFastForwarded
+  return completed
 }
 
 test('empty, duplicate, cancelled, ungraded, wrong subject, test and clock-anomaly records', () => {

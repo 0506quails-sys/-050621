@@ -41,6 +41,7 @@ export interface RaceSession {
   startedAt?: number
   userCompletedAt?: number
   userElapsedSeconds?: number
+  opponentFastForwarded?: boolean
   draft: string
   wrong?: string[]
   finishedAt?: number
@@ -147,7 +148,6 @@ export function transitionRace(session: RaceSession, action: RaceAction, now: nu
       if (next.wrong.length === 0 && !action.allCorrect) throw new Error('오답이 없으면 전부 정답임을 확인하세요.')
       if (next.wrong.length > 0 && action.allCorrect) throw new Error('오답이 있으면 전부 정답 확인을 해제하세요.')
       next.draft = action.text
-      next.status = 'waiting'
       break
     case 'cancel':
       next.status = 'cancelled'
@@ -155,12 +155,18 @@ export function transitionRace(session: RaceSession, action: RaceAction, now: nu
       delete next.activeKey
       break
   }
-  if (next.status === 'waiting' && elapsedSeconds(next.startedAt!, now) >= next.plan.totalSeconds) {
+  if ((next.status === 'grading' || next.status === 'waiting') && next.opponentFastForwarded === undefined) {
+    next.opponentFastForwarded = next.userElapsedSeconds! < next.plan.totalSeconds
+  }
+  // A restored pre-update race may already have been graded.
+  if (action.type === 'grade' || next.status === 'waiting') {
     next.status = 'completed'
     next.finishedAt = now
     next.result = scoreRace(next.userElapsedSeconds!, next.wrong!.length, next.plan)
+    if (now > next.clock.observedAt) next.clock = { ...next.clock, observedAt: now }
     delete next.activeKey
   }
-  if (next.status === status && next.clock === session.clock && next.draft === session.draft) return session
+  if (next.status === status && next.clock === session.clock && next.draft === session.draft &&
+      next.opponentFastForwarded === session.opponentFastForwarded) return session
   return { ...next, revision: session.revision + 1 }
 }

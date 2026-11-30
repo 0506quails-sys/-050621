@@ -29,6 +29,9 @@ export function RaceRecord({ race }: { race: RaceSession }) {
     {race.clock.events.length > 0 && <p className="warning">기기 시각 이상이 감지된 기록입니다. 결과를 해석할 때 참고하세요.</p>}
     {result && <section className="panel">
       <h2>{result.outcome === 'win' ? '승리' : result.outcome === 'loss' ? '패배' : '무승부'}</h2>
+      {race.opponentFastForwarded !== undefined && <p>
+        {race.opponentFastForwarded ? '경쟁자 빨리감기 적용' : '경쟁자 빨리감기 없음'} · 원래 풀이 시간 {seconds(race.plan.totalSeconds)}
+      </p>}
       <div className="simulation-scroll" role="region" aria-label="점수 비교" tabIndex={0}>
         <table className="race-scores">
           <thead><tr><th scope="col">항목</th><th scope="col">나</th><th scope="col">경쟁자</th></tr></thead>
@@ -140,7 +143,7 @@ export function RaceView({ race, repository, onChanged, beginWrite, endWrite, wr
       wasVisible = visible
       setNow(sample.wall)
       const session = current.current
-      const due = session.status === 'waiting' && elapsedSeconds(session.startedAt!, sample.wall) >= session.plan.totalSeconds
+      const due = session.status === 'waiting'
       const elapsed = sample.monotonic - lastCheck
       if (!running.current && (due || elapsed >= CLOCK_CHECKPOINT_MS ||
         (clockEvent.current && elapsed >= 1000) ||
@@ -176,7 +179,7 @@ export function RaceView({ race, repository, onChanged, beginWrite, endWrite, wr
 
   if (!active) return <RaceRecord race={race} />
   const elapsed = race.startedAt === undefined ? 0 : elapsedSeconds(race.startedAt, now)
-  const progress = opponentProgress(race.plan, elapsed)
+  const progress = opponentProgress(race.plan, race.userElapsedSeconds === undefined ? elapsed : race.plan.totalSeconds)
   const blocked = pending || writing
   return <>
     <h1>진행 중 경쟁</h1>
@@ -201,7 +204,8 @@ export function RaceView({ race, repository, onChanged, beginWrite, endWrite, wr
         className="race-progress" />
       {race.status === 'running' && <button type="button" className="primary" disabled={blocked}
         onClick={() => void dispatch({ type: 'complete' }, Date.now())}>내 풀이 완료</button>}
-      {race.status === 'waiting' && <p role="status">채점을 확정했습니다. 경쟁자가 완주하면 결과가 표시됩니다.</p>}
+      {race.opponentFastForwarded && <p>남은 경쟁자 행동을 빨리감기했습니다.</p>}
+      {race.status === 'waiting' && <p role="status">채점 결과를 불러오는 중입니다.</p>}
     </section>}
     {race.status === 'grading' && <section className="panel">
       <h2>채점</h2>
