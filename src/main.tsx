@@ -1,3 +1,5 @@
+import type { Creature, CreaturePosition, CreatureSpeciesId } from './domain/ecosystem'
+import { Ecosystem } from './features/Ecosystem'
 import { goalDate, type Goal, type GoalData } from './domain/goals'
 import { GoalHome, GoalScreen } from './features/Goals'
 import type { TimeSelection, TimeSource } from './domain/timeRecommendation'
@@ -40,6 +42,11 @@ function App() {
   const [goalsError, setGoalsError] = useState('')
   const [today, setToday] = useState(goalDate)
   const goalRead = useRef(0)
+  const [creatures, setCreatures] = useState<Creature[]>()
+  const [ecosystemError, setEcosystemError] = useState('')
+  const [ecosystemDirty, setEcosystemDirty] = useState(false)
+  const [rest, setRest] = useState(false)
+  const creatureRead = useRef(0)
   const [rewardDirty, setRewardDirty] = useState(false)
   const [rewards, setRewards] = useState<RewardSummary>()
   const [rewardError, setRewardError] = useState('')
@@ -101,6 +108,42 @@ function App() {
 
   const openGoal = (id: string) => navigate({ kind: 'goal', id })
   const checkGoal = (goal: Goal, completed: boolean) => writeGoal(() => repository.checkGoal(goal, today, completed))
+
+  async function refreshCreatures() {
+    const request = ++creatureRead.current
+    try {
+      const list = await repository.listCreatures()
+      if (request === creatureRead.current) { setCreatures(list); setEcosystemError('') }
+    } catch (error) {
+      if (request === creatureRead.current) setEcosystemError(storageMessage(error))
+    }
+  }
+
+  useEffect(() => {
+    if (page.kind !== 'ecosystem') {
+      setRest(false)
+      setEcosystemDirty(false)
+    }
+    if (page.kind !== 'home' && page.kind !== 'ecosystem') return
+    void refreshCreatures()
+    const refresh = () => void refreshCreatures()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [page, reload])
+
+  async function writeEcosystem(write: () => Promise<Creature>, spend = false): Promise<void> {
+    if (!beginWrite()) throw new Error('저장 작업이 끝난 뒤 다시 시도하세요.')
+    try { await write() }
+    finally {
+      await Promise.all([refreshCreatures(), spend ? refreshRewards() : undefined])
+      endWrite()
+    }
+  }
+
+  const buyCreature = (speciesId: CreatureSpeciesId, requestId: string) =>
+    writeEcosystem(() => repository.purchaseCreature(speciesId, requestId), true)
+  const placeCreature = (instance: Creature, position: CreaturePosition | null) =>
+    writeEcosystem(() => repository.placeCreature(instance.id, instance.revision, position))
 
   async function refreshRewards() {
     const request = ++rewardRead.current
@@ -259,7 +302,7 @@ function App() {
   const viewedRace = page.kind === 'race' ? races?.find(item => item.id === page.id) : undefined
   const mountedRace = activeRace ?? viewedRace
   const blockUpdate = !records || !races || Boolean(listError || raceError || activeRace)
-    || writing || generating || exporting || registerDirty || restoreDirty || rewardDirty || goalDirty || Array.from(drafts.values()).some(draft => draft.dirty)
+    || writing || generating || exporting || registerDirty || restoreDirty || rewardDirty || goalDirty || ecosystemDirty || Array.from(drafts.values()).some(draft => draft.dirty)
 
   async function update(worker: ServiceWorker) {
     if (blockUpdate || updatePending.current || writePending.current || pendingCandidates.current || exportLock.current) return
@@ -307,17 +350,64 @@ function App() {
     }
   }
 
+  const resting = page.kind === 'ecosystem' && rest
+
   return <>
-    <header className="masthead"><div className="brand"><span aria-hidden="true">✦</span> 풀이 노트</div></header>
-    <main tabIndex={-1} ref={main} inert={applyingUpdate}>
+    {!resting && <header className="masthead">
+      <div className="brand">
+        <button type="button" className="plain brand-link" disabled={writing} onClick={goHome} aria-label="풀이 노트 홈">
+          <img src={`${import.meta.env.BASE_URL}icons/icon-192.png`} alt="" width={34} height={34} />풀이 노트
+        </button>
+        <nav aria-label="주요 메뉴">
+          <button type="button" className="plain" aria-current={page.kind === 'home' ? 'page' : undefined}
+            disabled={writing} onClick={goHome}>학습</button>
+          <button type="button" className="plain" aria-current={page.kind === 'ecosystem' ? 'page' : undefined}
+            disabled={writing} onClick={() => navigate({ kind: 'ecosystem' })}>생태계</button>
+        </nav>
+      </div>
+    </header>}
+    <main tabIndex={-1} ref={main} inert={applyingUpdate} className={resting ? 'resting-main' : undefined}>
       {feedback?.route === page && <p className={feedback.error ? 'error callout' : 'success callout'}
         role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
-      {page.kind !== 'home' && <button type="button" className="plain back-button" aria-label="뒤로" disabled={writing}
+      {page.kind !== 'home' && !resting && <button type="button" className="plain back-button" aria-label="뒤로" disabled={writing}
         onClick={() => { if (!writePending.current && !updatePending.current) navigation.back() }}>← 뒤로</button>}
       {writing && page.kind !== 'register' && page.kind !== 'restore' && <p role="status">저장 작업을 완료하는 중입니다.</p>}
       {page.kind === 'home' && <>
-        <div className="heading">
-          <div><h1>문제 세트</h1><p className="intro">문제 메타데이터와 풀이 계획을 이 브라우저에 보관하세요.</p></div>
+        <div className="home-dashboard">
+          <section className="panel home-landscape">
+            <img src={`${import.meta.env.BASE_URL}art/ecosystem.webp`} alt="숲에서 모래 해안과 청록빛 바다로 이어지는 풍경" />
+            <div className="home-landscape-title">
+              <div><h2>내 생태계</h2><p>{creatures?.length ? `함께하는 생물 ${creatures.length}마리` : '숲 · 해안 · 바다'}</p></div>
+              <button type="button" className="primary" disabled={writing}
+                onClick={() => navigate({ kind: 'ecosystem' })}>생태계 둘러보기</button>
+            </div>
+          </section>
+          <div className="home-side">
+            <GoalHome data={goals} today={today} writing={writing} goalsError={goalsError}
+              onList={() => navigate({ kind: 'goals' })} onDetail={openGoal} onCheck={checkGoal} />
+            <section className="panel wallet-summary">
+              <div><h2>{rewards && !rewardError ? `보유 포인트 ${rewards.balance}P` : '보상 포인트'}</h2>
+                {rewardError && <p role="alert" className="error">{rewardError}</p>}
+                <RewardGoal summary={rewardError ? undefined : rewards} />
+              </div>
+              <button type="button" disabled={writing} onClick={() => navigate({ kind: 'rewards' })}>내 보상</button>
+            </section>
+          </div>
+        </div>
+        <section className="panel home-race">
+          <div>
+            <h2>문제 풀이 경쟁</h2>
+            {activeRace ? <p>{activeRace.plan.problemSet.title} · {opponentName(raceNameKey(activeRace))} · {raceLabels[activeRace.status]}</p> :
+              <p>문제 세트를 선택하고 경쟁을 준비하세요.</p>}
+          </div>
+          <button type="button" className="primary" disabled={writing}
+            onClick={() => activeRace ? navigate({ kind: 'race', id: activeRace.id }) : document.getElementById('study-sets')?.focus()}>
+            {activeRace ? '경쟁 이어하기' : '문제 세트 선택'}
+          </button>
+        </section>
+        {raceError && <p role="alert" className="error">{raceError}</p>}
+        <div className="heading study-heading">
+          <h1 id="study-sets" tabIndex={-1}>문제 세트</h1>
           <div className="actions">
             <button type="button" disabled={exporting} onClick={download}>{exporting ? '내보내는 중…' : '백업 내보내기'}</button>
             <button type="button" disabled={writing || !records || Boolean(listError)} onClick={() => navigate({ kind: 'restore' })}>백업·복원</button>
@@ -325,21 +415,6 @@ function App() {
             <button type="button" className="primary" disabled={writing} onClick={() => navigate({ kind: 'register' })}>새 문제 세트</button>
           </div>
         </div>
-        <section className="panel wallet-summary">
-          <div><h2>{rewards && !rewardError ? `보유 포인트 ${rewards.balance}P` : '보상 포인트'}</h2>
-            {rewardError && <p role="alert" className="error">{rewardError}</p>}
-            <RewardGoal summary={rewardError ? undefined : rewards} />
-          </div>
-          <button type="button" disabled={writing} onClick={() => navigate({ kind: 'rewards' })}>내 보상</button>
-        </section>
-        <GoalHome data={goals} today={today} writing={writing} goalsError={goalsError}
-          onList={() => navigate({ kind: 'goals' })} onDetail={openGoal} onCheck={checkGoal} />
-        {raceError && <p role="alert" className="error">{raceError}</p>}
-        {activeRace && <section className="panel">
-          <p>{activeRace.plan.problemSet.title} · {opponentName(raceNameKey(activeRace))} · {raceLabels[activeRace.status]}</p>
-          <button type="button" className="primary" disabled={writing}
-            onClick={() => navigate({ kind: 'race', id: activeRace.id })}>경쟁 이어하기</button>
-        </section>}
         {listError ? <div className="panel"><p className="error" role="alert">{listError}</p>
           <button onClick={() => { setListError(''); setRecords(undefined); setReload(count => count + 1) }}>목록 다시 불러오기</button></div> :
           !records ? <p role="status">문제 세트를 불러오는 중…</p> :
@@ -352,6 +427,9 @@ function App() {
             <p className="expected"><strong>기본 예상 시간</strong> {formatDuration(record.defaultExpectedSeconds)}</p>
           </li>)}</ul>}
       </>}
+      {page.kind === 'ecosystem' && <Ecosystem data={creatures} balance={rewardError ? undefined : rewards?.balance}
+        writing={writing} error={ecosystemError || rewardError} onBuy={buyCreature} onPlace={placeCreature}
+        onHome={goHome} onRestChange={setRest} onDirty={setEcosystemDirty} />}
       <div hidden={page.kind !== 'goals' && page.kind !== 'goal'}>
         <GoalScreen data={goals} today={today} writing={writing} goalsError={goalsError}
           goalId={page.kind === 'goal' ? page.id : undefined} onDetail={openGoal} onCheck={checkGoal}
@@ -442,7 +520,7 @@ function App() {
       </div>}
       {viewedRace && mountedRace?.id !== viewedRace.id && <RaceRecord race={viewedRace} opponent={opponentName(raceNameKey(viewedRace))} onHome={goHome} />}
     </main>
-    <PwaPanel blockUpdate={blockUpdate} applying={applyingUpdate} message={updateMessage} onApply={worker => void update(worker)} />
+    {!resting && <PwaPanel blockUpdate={blockUpdate} applying={applyingUpdate} message={updateMessage} onApply={worker => void update(worker)} />}
   </>
 }
 

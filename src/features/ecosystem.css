@@ -1,0 +1,185 @@
+.eco-screen {
+  --eco-ink: #243e39;
+  --eco-green: #325f4b;
+  --eco-surface: #f3f6ed;
+  --eco-border: #c3d4c8;
+  color: var(--eco-ink);
+}
+.eco-top, .eco-buy-row {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem .85rem;
+  margin-bottom: .85rem;
+}
+.eco-top h1, .eco-top h2 { margin: 0; }
+.eco-screen button.primary { background: var(--eco-green); border-color: var(--eco-green); }
+.eco-balance {
+  padding: .25rem .65rem;
+  border-radius: 999px;
+  background: #e0eee0;
+  color: #244d3a;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.eco-nav { margin-block: 1rem 1.25rem; }
+.eco-area-nav { margin-bottom: .625rem; }
+.eco-nav button[aria-pressed="true"], .eco-area-nav button[aria-pressed="true"] {
+  background: #e3efe1;
+  color: #234735;
+  border-color: #658c76;
+}
+.eco-viewport {
+  position: relative;
+  overflow: auto hidden;
+  border-radius: 14px;
+  border: 1px solid var(--eco-border);
+  background: #a0c5ad;
+  scrollbar-color: #658c76 #e8f1e8;
+  overscroll-behavior-inline: contain;
+}
+.eco-world {
+  position: relative;
+  width: 100%;
+  min-width: 53rem;
+  aspect-ratio: 3;
+  isolation: isolate;
+  background: linear-gradient(104deg,#64955f,#a6bb7f 39%,#e7cf99 56%,#8bb3a3 59%,#478f99 77%,#326c7d);
+}
+.eco-landscape {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  pointer-events: none;
+  user-select: none;
+}
+.eco-habitat { position: absolute; overflow: hidden; }
+.eco-habitat-forest { left: 6%; top: 31%; width: 21.5%; height: 39%; }
+.eco-habitat-shore { left: 32%; top: 43%; width: 24%; height: 44%; }
+.eco-habitat-sea { left: 62.5%; top: 49%; width: 31%; height: 38.5%; }
+.eco-creature, .eco-placement-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: clamp(44px, 6vw, 63px);
+  height: 44px;
+  display: grid;
+  place-items: center;
+}
+button.eco-creature {
+  z-index: 1;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  min-height: 44px;
+}
+.eco-creature:is(:hover, :focus-visible) { z-index: 2; background: rgb(255 255 255 / .30); outline-offset: -1px; }
+.eco-creature img, .eco-placement-pin img {
+  width: min(93%, 51px);
+  height: 39px;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 2px rgb(25 54 44 / .46));
+}
+.eco-world .eco-creature[data-motion="scuttle"] img { height: 29px; }
+.eco-world .eco-creature img {
+  animation-delay: var(--eco-delay);
+  animation-iteration-count: infinite;
+  animation-timing-function: ease-in-out;
+  animation-play-state: paused;
+}
+.eco-world[data-animate="true"] .eco-habitat[data-visible="true"] .eco-creature img { animation-play-state: running; }
+.eco-creature[data-motion="perch"] img { animation-name: eco-perch; animation-duration: 13s; }
+.eco-creature[data-motion="scuttle"] img { animation-name: eco-scuttle; animation-duration: 12s; }
+.eco-creature[data-motion="float"] img { animation-name: eco-float; animation-duration: 9s; }
+.eco-creature[data-motion="swim"] img { animation-name: eco-swim; animation-duration: 14s; }
+@keyframes eco-perch {
+  0%, 34%, 100% { transform: translate(0,0) rotate(0); }
+  40% { transform: translate(-7px,-6px) rotate(-10deg); }
+  49%, 68% { transform: translate(6px,-2px) rotate(2deg); }
+  75% { transform: translate(1px,-7px) rotate(-6deg); }
+}
+@keyframes eco-scuttle {
+  0%, 100% { transform: translateX(0); }
+  35% { transform: translateX(7px); }
+  65% { transform: translateX(-6px); }
+}
+@keyframes eco-float {
+  0%, 100% { transform: translate(0,0); }
+  42% { transform: translate(5px,-7px); }
+  73% { transform: translate(-4px,5px); }
+}
+@keyframes eco-swim {
+  0%,100% { transform: translate(0,0); }
+  28% { transform: translate(9px,-5px) rotate(-4deg); }
+  67% { transform: translate(-8px,3px) rotate(2deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .eco-world .eco-creature img { animation: none; }
+}
+.eco-habitat.eco-placing { border-radius: 8px; box-shadow: inset 0 0 0 2px #efffda; }
+button.eco-position-plot {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border: 0;
+  min-height: 0;
+  background: rgb(240 255 223 / .12);
+  cursor: crosshair;
+}
+button.eco-position-plot:focus-visible { outline-offset: -4px; }
+.eco-placement-pin { background: rgb(249 255 241 / .6); border: 2px dashed #244d3a; border-radius: 100px; z-index: 4; pointer-events: none; }
+.eco-hint, .eco-limit { margin-top: .65rem; font-size: .9rem; }
+.eco-placement, .eco-inspected, .eco-purchase { border-color: var(--eco-border); }
+.eco-placement .actions button { min-width: 44px; }
+.eco-shop-grid {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: .8rem;
+}
+.eco-shop-card {
+  border: 1px solid var(--eco-border);
+  border-radius: 12px;
+  padding: .65rem;
+  background: #fff;
+}
+.eco-card-portrait {
+  background: #e7f2e2;
+  border-radius: 7px;
+  aspect-ratio: 2 / 1;
+  display: grid;
+  place-items: center;
+}
+.eco-card-portrait.shore { background: #f5ead5; }
+.eco-card-portrait.sea { background: #e1eff2; }
+.eco-card-portrait img { display: block; width: min(64%, 110px); height: 76%; object-fit: contain; }
+.eco-shop-card h3 { margin: .65rem 0 .1rem; font-size: 1.06rem; }
+.eco-shop-card p { margin: 0 0 .35rem; color: var(--muted); font-size: .9rem; }
+.eco-buy-row { margin: 0; }
+.eco-buy-row strong { font-variant-numeric: tabular-nums; }
+.eco-collection { list-style: none; padding: 0; }
+.eco-collection li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem .85rem;
+  align-items: center;
+  margin-block: .65rem;
+  border-color: var(--eco-border);
+}
+.eco-collection li img { width: 56px; height: 44px; object-fit: contain; }
+.eco-collection h3, .eco-collection p { margin: 0; }
+.eco-collection li .actions { margin-inline-start: auto; }
+.eco-rest { display: grid; gap: 1rem; justify-items: start; }
+.eco-rest .eco-viewport { width: 100%; }
+@media (max-width: 500px) {
+  .eco-shop-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .eco-collection li .actions { width: 100%; margin-inline-start: 0; }
+  .eco-rest .eco-world { min-width: 60rem; }
+}
+@media (max-width: 340px) { .eco-shop-grid { grid-template-columns: 1fr; } }

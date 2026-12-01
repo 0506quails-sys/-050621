@@ -51,7 +51,7 @@ test('restores the original v1 file and skips the downloaded file on reimport', 
   expect(current.filename).toMatch(/^study-pace-backup-.*\.json$/)
   expect(JSON.parse(current.raw.toString()).data).toEqual({
     ...JSON.parse(baseline.toString()).data, raceSessions: [], opponentCandidates: [], rewards: [],
-    goals: [], goalChecks: [], goalScheduleChanges: [],
+    goals: [], goalChecks: [], goalScheduleChanges: [], creatures: [],
   })
   await chooseFile(page, current.raw)
   await expect(page.getByText('동일하여 건너뜀', { exact: true }).locator('..')).toContainText('1개')
@@ -84,7 +84,7 @@ test('shows differences at tablet size, cancels safely, then applies the selecte
   await chooseFile(page, JSON.stringify(changed))
   await expect(page.getByLabel('‘대수 연습 1’ 충돌 처리')).toHaveValue('keep')
   await expect(page.getByText(title, { exact: true })).toBeVisible()
-  await expect(page.locator('img')).toHaveCount(0)
+  await expect(page.locator('main img:not(.home-landscape img)')).toHaveCount(0)
   await page.getByText('변경된 문항 비교').tap()
   await expect(page.getByRole('row', { name: /지수법칙.*가상 수정 개념/ })).toBeVisible()
   await expect(page.getByText('10:00', { exact: true })).toBeVisible()
@@ -103,7 +103,7 @@ test('shows differences at tablet size, cancels safely, then applies the selecte
   await page.reload()
   await page.getByRole('button', { name: '뒤로', exact: true }).tap()
   await expect(page.getByRole('button', { name: title })).toBeVisible()
-  await expect(page.locator('img')).toHaveCount(0)
+  await expect(page.locator('main img:not(.home-landscape img)')).toHaveCount(0)
 })
 
 test('refreshes a stale preview after another tab restores and keeps the first tab’s copy', async ({ page, context }) => {

@@ -1,4 +1,5 @@
 import type { OpponentCandidate } from './candidates'
+import type { Creature } from './ecosystem'
 import type { ProblemSet } from './problems'
 import type { RaceSession } from './race'
 import type { AppSettings } from './settings'
@@ -11,6 +12,7 @@ export interface BackupData extends Partial<GoalData> {
   raceSessions?: RaceSession[]
   opponentCandidates?: OpponentCandidate[]
   rewards?: RewardRecord[]
+  creatures?: Creature[]
 }
 
 export interface BackupEnvelope {
@@ -29,6 +31,7 @@ export interface BackupEnvelope {
     goalCount?: number
     goalCheckCount?: number
     goalScheduleChangeCount?: number
+    creatureCount?: number
   }
   data: BackupData
 }
@@ -50,6 +53,8 @@ export interface RestorePlan {
   rewardAdditions: RewardRecord[]
   rewardKept: number
   rewardConflict: boolean
+  creatureAdditions: Creature[]
+  creatureKept: number
   goalAdditions: Goal[]
   goalCheckAdditions: GoalCheck[]
   goalScheduleChangeAdditions: GoalScheduleChange[]
@@ -73,6 +78,7 @@ export interface RestoreResult {
   candidates: { added: number; identical: number; kept: number }
   races: { added: number; replaced: number; identical: number; kept: number }
   rewards?: { added: number; kept: number }
+  creatures?: { added: number; kept: number }
   goals?: { added: number; kept: number; checksAdded?: number; scheduleChangesAdded?: number }
   completedAt: string
 }
@@ -99,7 +105,7 @@ export function sameStoredValue(a: unknown, b: unknown): boolean {
 export function planRestore(backup: ValidatedBackup, snapshot: BackupData): RestorePlan {
   const byId = new Map(snapshot.problemSets.map(record => [record.id, record]))
   const plan: RestorePlan = { backup, snapshot, additions: [], identicalCount: 0, conflicts: [], raceAdditions: [], raceIdenticalCount: 0, raceConflicts: [],
-    candidateAdditions: [], candidateIdentical: 0, candidateKept: 0, rewardAdditions: [], rewardKept: 0, rewardConflict: false,
+    candidateAdditions: [], candidateIdentical: 0, candidateKept: 0, rewardAdditions: [], rewardKept: 0, rewardConflict: false, creatureAdditions: [], creatureKept: 0,
     goalAdditions: [], goalCheckAdditions: [], goalScheduleChangeAdditions: [], goalKept: 0 }
   for (const incoming of backup.envelope.data.problemSets) {
     const current = byId.get(incoming.id)
@@ -126,8 +132,18 @@ export function planRestore(backup: ValidatedBackup, snapshot: BackupData): Rest
     const current = rewards.get(incoming.id)
     if (!current) plan.rewardAdditions.push(incoming)
     else if (!sameStoredValue(current, incoming)) {
-      if (incoming.kind === 'win' || incoming.kind === 'exchange') plan.rewardConflict = true
+      if (incoming.kind === 'win' || incoming.kind === 'exchange' || incoming.kind === 'creature') plan.rewardConflict = true
       else plan.rewardKept++
+    }
+  }
+  const creatures = new Map(snapshot.creatures?.map(record => [record.id, record]))
+  for (const incoming of backup.envelope.data.creatures ?? []) {
+    const current = creatures.get(incoming.id)
+    if (!current) plan.creatureAdditions.push(incoming)
+    else if (!sameStoredValue(current, incoming)) {
+      if (current.purchaseId !== incoming.purchaseId || current.speciesId !== incoming.speciesId ||
+          current.purchasedAt !== incoming.purchasedAt) plan.rewardConflict = true
+      else plan.creatureKept++
     }
   }
   mergeGoals(plan)
@@ -171,6 +187,7 @@ export function sameRestoreSnapshot(a: BackupData, b: BackupData) {
     appSettings: data.appSettings,
     opponentCandidates: data.opponentCandidates,
     rewards: data.rewards,
+    creatures: data.creatures,
     goals: data.goals,
     goalChecks: data.goalChecks,
     goalScheduleChanges: data.goalScheduleChanges,

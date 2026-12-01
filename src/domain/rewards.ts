@@ -1,4 +1,5 @@
 import type { RaceSession } from './race'
+import type { CreatureSpeciesId } from './ecosystem'
 
 export const WIN_POINTS = 5
 export const MAX_REWARD_NAME = 80
@@ -16,7 +17,15 @@ export interface RewardItem {
 interface RewardGoal { id: 'goal'; kind: 'goal'; itemId: string | null }
 interface VictoryCredit { id: string; kind: 'win'; raceId: string; points: typeof WIN_POINTS }
 export interface RewardExchange { id: string; kind: 'exchange'; itemId: string; name: string; points: number; at: number }
-export type RewardRecord = RewardItem | RewardGoal | VictoryCredit | RewardExchange
+export interface CreaturePurchase {
+  id: string
+  kind: 'creature'
+  creatureId: string
+  speciesId: CreatureSpeciesId
+  points: number
+  at: number
+}
+export type RewardRecord = RewardItem | RewardGoal | VictoryCredit | RewardExchange | CreaturePurchase
 
 export function victoryCredit(race: RaceSession): VictoryCredit | undefined {
   if (race.status !== 'completed' || race.result?.outcome !== 'win') return
@@ -28,10 +37,10 @@ export function rewardBalance(records: RewardRecord[]) {
   let spent = 0
   for (const record of records) {
     if (record.kind === 'win') earned += record.points
-    if (record.kind === 'exchange') spent += record.points
+    if (record.kind === 'exchange' || record.kind === 'creature') spent += record.points
   }
   if (!Number.isSafeInteger(earned) || !Number.isSafeInteger(spent) || spent > earned) {
-    throw new Error('교환 내역과 적립 포인트를 합친 잔액이 올바르지 않습니다. 현재 데이터를 유지했습니다.')
+    throw new Error('적립과 사용 내역을 합친 잔액이 올바르지 않습니다. 현재 데이터를 유지했습니다.')
   }
   return earned - spent
 }
@@ -43,7 +52,7 @@ export function rewardSummary(records: RewardRecord[]) {
     .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id))
   return {
     balance: rewardBalance(records),
-    ledgerSize: records.filter(record => record.kind === 'win' || record.kind === 'exchange').length,
+    ledgerSize: records.filter(record => record.kind === 'win' || record.kind === 'exchange' || record.kind === 'creature').length,
     items, goal: items.find(item => item.id === target?.itemId), exchanges,
   }
 }

@@ -45,7 +45,7 @@ test('restores a real stage 1 file and preserves current-version backup data in 
   expect(exported.appVersion).toBe(APP_VERSION)
   expect(exported.backupFormatVersion).toBe(BACKUP_VERSION)
   expect(exported.data).toEqual({ ...original.envelope.data, raceSessions: [], opponentCandidates: [], rewards: [],
-    goals: [], goalChecks: [], goalScheduleChanges: [] })
+    goals: [], goalChecks: [], goalScheduleChanges: [], creatures: [] })
   const target = await testRepository()
   await target.restore(await target.preview(validateBackup(exported)), { ...keep, applySettings: true })
   expect((await target.backup()).data).toEqual(exported.data)
@@ -170,11 +170,64 @@ test('migrates the existing v1 database without replacing either original store'
   const repository = await testRepository(factory)
   const baseline = await repository.backup()
   expect(baseline.data).toEqual({ ...original.envelope.data, raceSessions: [], opponentCandidates: [], rewards: [],
-    goals: [], goalChecks: [], goalScheduleChanges: [] })
+    goals: [], goalChecks: [], goalScheduleChanges: [], creatures: [] })
   expect((await repository.preview(original)).identicalCount).toBe(1)
   const next = await repository.add(sample, 70)
   expect(await repository.list()).toEqual(expect.arrayContaining([sample, next]))
   expect(change).toHaveBeenCalledOnce()
   expect(deletion).not.toHaveBeenCalled()
   legacy.close()
+})
+
+test('restores ecosystem records with their purchase once, keeps local placement, and rejects conflicting purchases', async () => {
+  const source = createRepository(new IDBFactory(), () => Date.parse('2030-01-01T12:00:00Z'))
+  const set = await source.add(sample, 100)
+  const [candidate] = await source.generateCandidates(set.id, 100)
+  const at = Date.parse('2030-01-01T12:00:00Z')
+  for (const start of [at, at + 1000]) {
+    const ready = await source.prepareRace(candidate.id, set.id, 100)
+    const running = await source.updateRace(ready.id, ready.revision, { type: 'start' }, start)
+    const grading = await source.updateRace(running.id, running.revision, { type: 'complete' }, start + 250)
+    await source.updateRace(grading.id, grading.revision, { type: 'grade', text: '', allCorrect: true }, start + 250)
+  }
+  expect((await source.rewards()).balance).toBe(10)
+  const beforePurchase = await source.backup()
+  const bought = await source.purchaseCreature('tit', 'test-purchase')
+  const exported = await source.backup()
+  expect(exported.scope.creatureCount).toBe(1)
+  expect(exported.data.creatures).toEqual([bought])
+  expect(exported.data.rewards).toContainEqual({
+    kind: 'creature', creatureId: bought.id, id: bought.id, speciesId: 'tit', points: 10, at: bought.purchasedAt,
+  })
+
+  const target = await testRepository()
+  const payload = validateBackup(exported)
+  await target.restore(await target.preview(payload), keep)
+  const moved = await target.placeCreature(bought.id, bought.revision, { x: 0.55, y: 0.55 })
+  const repeat = await target.preview(payload)
+  expect(repeat).toMatchObject({ creatureAdditions: [], creatureKept: 1, rewardAdditions: [] })
+  await target.restore(repeat, keep)
+
+  const { creatures: _unused, ...v5Data } = beforePurchase.data
+  const { creatureCount: _count, ...v5Scope } = beforePurchase.scope
+  const legacy = { ...beforePurchase, backupFormatVersion: 5, databaseSchemaVersion: 5, data: v5Data,
+    scope: { ...v5Scope, stores: v5Scope.stores.filter(store => store !== 'creatures') } }
+  const old = validateBackup(legacy)
+  await target.restore(await target.preview(old), keep)
+  expect(await target.listCreatures()).toEqual([moved])
+  expect((await target.rewards()).balance).toBe(0)
+
+  expect(() => validateBackup({ ...exported, data: { ...exported.data, creatures: [] } })).toThrow('data.creatures')
+  expect(() => validateBackup({ ...legacy, data: { ...legacy.data, rewards: exported.data.rewards },
+    scope: { ...legacy.scope, rewardRecordCount: exported.scope.rewardRecordCount } })).toThrow('data.rewards')
+
+  const conflict = structuredClone(exported)
+  conflict.data.creatures![0].speciesId = 'hermit'
+  const debit = conflict.data.rewards!.find(record => record.kind === 'creature')!
+  debit.speciesId = 'hermit'
+  const conflicting = await target.preview(validateBackup(conflict))
+  expect(conflicting.rewardConflict).toBe(true)
+  await expect(target.restore(conflicting, keep)).rejects.toThrow()
+  expect(await target.listCreatures()).toEqual([moved])
+  expect((await target.rewards()).balance).toBe(0)
 })

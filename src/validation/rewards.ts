@@ -1,7 +1,10 @@
 import { MAX_REWARD_NAME, rewardBalance, victoryCredit, WIN_POINTS, type RewardRecord } from '../domain/rewards'
 import type { RaceSession } from '../domain/race'
+import { creatureId, ECOSYSTEM_VERSION, isPurchaseId, isSpeciesId, SPECIES, type Creature, type CreaturePosition } from '../domain/ecosystem'
 import { isObject } from './input'
 
+const epoch = (raw: unknown): raw is number =>
+  typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 && raw <= 8.64e15
 const points = (raw: unknown) => typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0
 const name = (raw: unknown) => typeof raw === 'string' && raw === raw.trim() && raw.length > 0 && raw.length <= MAX_REWARD_NAME
 const itemId = (raw: unknown) => typeof raw === 'string' && raw.startsWith('item:') && raw.length > 5
@@ -17,8 +20,10 @@ function validRecord(raw: unknown): raw is RewardRecord {
     case 'win': return hasOnly('raceId', 'points') && typeof raw.raceId === 'string' && raw.raceId.length > 0
       && raw.id === `win:${raw.raceId}` && raw.points === WIN_POINTS
     case 'exchange': return hasOnly('itemId', 'name', 'points', 'at') && raw.id.startsWith('exchange:') && raw.id.length > 9
-      && itemId(raw.itemId) && name(raw.name) && points(raw.points) && typeof raw.at === 'number'
-      && Number.isSafeInteger(raw.at) && raw.at >= 0 && raw.at <= 8.64e15
+      && itemId(raw.itemId) && name(raw.name) && points(raw.points) && epoch(raw.at)
+    case 'creature': return hasOnly('creatureId', 'speciesId', 'points', 'at') && raw.creatureId === raw.id
+      && raw.id === creatureId(raw.id.slice(9)) && isPurchaseId(raw.id.slice(9))
+      && isSpeciesId(raw.speciesId) && raw.points === SPECIES[raw.speciesId].cost && epoch(raw.at)
     default: return false
   }
 }
@@ -41,4 +46,32 @@ export function validRewards(raw: unknown, races?: RaceSession[]): raw is Reward
   } catch {
     return false
   }
+}
+
+const coordinate = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1
+
+export function validPosition(value: unknown): value is CreaturePosition {
+  return isObject(value) && Object.keys(value).length === 2 && coordinate(value.x) && coordinate(value.y)
+}
+
+export function validCreature(value: unknown): value is Creature {
+  return isObject(value) && Object.keys(value).length === 9
+    && isPurchaseId(value.purchaseId) && value.id === creatureId(value.purchaseId)
+    && isSpeciesId(value.speciesId) && value.version === ECOSYSTEM_VERSION
+    && typeof value.placed === 'boolean' && validPosition(value.position) && epoch(value.purchasedAt)
+    && epoch(value.updatedAt) && value.updatedAt >= value.purchasedAt && points(value.revision)
+}
+
+export function validCreatureLedger(creatures: Creature[], rewards: RewardRecord[]): boolean {
+  const owned = new Map(creatures.map(instance => [instance.id, instance]))
+  if (owned.size !== creatures.length) return false
+  for (const entry of rewards) {
+    if (entry.kind !== 'creature') continue
+    const instance = owned.get(entry.creatureId)
+    if (!instance || entry.speciesId !== instance.speciesId || entry.at !== instance.purchasedAt ||
+      entry.points !== SPECIES[instance.speciesId].cost) return false
+    owned.delete(entry.creatureId)
+  }
+  return owned.size === 0
 }
