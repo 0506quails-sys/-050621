@@ -1,4 +1,4 @@
-import { CREATURES, creatureId, ECOSYSTEM_VERSION, initialPlacement, isPurchaseId, isSpeciesId, SPECIES,
+import { CATALOG_VERSION, CREATURES, creatureId, ECOSYSTEM_VERSION, initialPlacement, isPurchaseId, isSpeciesId, SPECIES,
   type Creature, type CreaturePosition, type CreatureSpeciesId } from '../domain/ecosystem'
 import { REWARDS, rewardBalance, type CreaturePurchase } from '../domain/rewards'
 import { validCreature, validCreatureLedger, validPosition, validRewards } from '../validation/rewards'
@@ -40,7 +40,7 @@ export function ecosystemRepository(open: () => Promise<IDBDatabase>, now: () =>
         const at = now()
         const creature: Creature = { id, purchaseId: requestId, speciesId, position: initialPlacement(speciesId, owned),
           placed: true, purchasedAt: at, updatedAt: at, revision: 1, version: ECOSYSTEM_VERSION }
-        const debit: CreaturePurchase = { id, kind: 'creature', creatureId: id, speciesId, points: species.cost, at }
+        const debit: CreaturePurchase = { id, kind: 'creature', creatureId: id, speciesId, points: species.cost, at, catalogVersion: CATALOG_VERSION }
         if (!validCreature(creature)) throw invalidData()
         creatures.add(creature)
         ledger.add(debit)

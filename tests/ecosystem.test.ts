@@ -26,37 +26,37 @@ async function fixtures(wins: number) {
 }
 
 test('price catalog stays explicit, and purchases persist in compatible habitats with one debit per request', async () => {
-  expect(Object.values(SPECIES).map(({ cost }) => cost)).toEqual([10, 20, 30, 10, 20, 30, 10, 20, 30])
-  const { repo, other, wallet } = await fixtures(4)
+  expect(SPECIES.tit.cost).toBe(20)
+  const { repo, other, wallet } = await fixtures(8)
   const results = await Promise.all([repo.purchaseCreature('tit', 'first'), other.purchaseCreature('tit', 'first')])
   expect(results[0]).toEqual(results[1])
   expect(results[0]).toMatchObject({ id: 'creature:first', speciesId: 'tit', placed: true })
   expect(SPECIES[results[0].speciesId].habitat).toBe('forest')
   expect(await other.listCreatures()).toEqual([results[0]])
-  expect(await wallet.rewards()).toMatchObject({ balance: 10, ledgerSize: 5 })
+  expect(await wallet.rewards()).toMatchObject({ balance: 20, ledgerSize: 9 })
   await expect(other.purchaseCreature('hermit', 'first')).rejects.toThrow('다른 생물')
   const second = await other.purchaseCreature('tit', 'second')
   expect(second.position).not.toEqual(results[0].position)
-  expect(await wallet.rewards()).toMatchObject({ balance: 0, ledgerSize: 6 })
+  expect(await wallet.rewards()).toMatchObject({ balance: 0, ledgerSize: 10 })
 })
 
 test('concurrent purchases and exchanging a custom reward share the same spending limit', async () => {
-  const { repo, other, wallet } = await fixtures(2)
-  await wallet.saveReward('자유 시간', 10)
+  const { repo, other, wallet } = await fixtures(4)
+  await wallet.saveReward('자유 시간', 20)
   const quote = await wallet.rewards()
   const results = await Promise.allSettled([
     repo.purchaseCreature('tit', 'first'),
-    other.purchaseCreature('hermit', 'second'),
+    other.purchaseCreature('gull', 'second'),
     wallet.exchangeReward({ item: quote.items[0], balance: quote.balance, ledgerSize: quote.ledgerSize }),
   ])
   expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(1)
-  expect(await wallet.rewards()).toMatchObject({ balance: 0, ledgerSize: 3 })
+  expect(await wallet.rewards()).toMatchObject({ balance: 0, ledgerSize: 5 })
   await expect(repo.purchaseCreature('clownfish', 'too-late')).rejects.toThrow('부족')
   expect(await repo.listCreatures()).toHaveLength(results.slice(0, 2).filter(({ status }) => status === 'fulfilled').length)
 })
 
 test('an aborted transaction leaves both the owned creature and the wallet unmodified', async () => {
-  const { repo, wallet } = await fixtures(2)
+  const { repo, wallet } = await fixtures(4)
   const add = IDBObjectStore.prototype.add
   const fail = vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (this: IDBObjectStore, ...args) {
     if (this.name === REWARDS) throw new DOMException('Injected failure', 'QuotaExceededError')
@@ -68,13 +68,13 @@ test('an aborted transaction leaves both the owned creature and the wallet unmod
     fail.mockRestore()
   }
   expect(await repo.listCreatures()).toEqual([])
-  expect(await wallet.rewards()).toMatchObject({ balance: 10, ledgerSize: 2 })
+  expect(await wallet.rewards()).toMatchObject({ balance: 20, ledgerSize: 4 })
   await expect(repo.purchaseCreature('tit', 'first')).resolves.toMatchObject({ placed: true })
-  expect(await wallet.rewards()).toMatchObject({ balance: 0, ledgerSize: 3 })
+  expect(await wallet.rewards()).toMatchObject({ balance: 0, ledgerSize: 5 })
 })
 
 test('storing, placing and repositioning owned creatures are free and reject stale edits', async () => {
-  const { repo, other, wallet } = await fixtures(2)
+  const { repo, other, wallet } = await fixtures(4)
   const bought = await repo.purchaseCreature('clownfish', 'ocean')
   const stored = await repo.placeCreature(bought.id, bought.revision, null)
   expect(stored).toMatchObject({ placed: false, position: bought.position, revision: bought.revision + 1 })
@@ -85,11 +85,11 @@ test('storing, placing and repositioning owned creatures are free and reject sta
   expect(moved).toMatchObject({ placed: true, position: { x: .80, y: .39 }, purchasedAt: bought.purchasedAt })
   expect(await repo.listCreatures()).toEqual([moved])
   expect(await repo.purchaseCreature('clownfish', 'ocean')).toEqual(moved)
-  expect(await wallet.rewards()).toMatchObject({ balance: 0, ledgerSize: 3 })
+  expect(await wallet.rewards()).toMatchObject({ balance: 0, ledgerSize: 5 })
 })
 
 test('valid owned instances require an exact match to wallet entry, with the same species, cost and timestamp', async () => {
-  const { db, repo } = await fixtures(2)
+  const { db, repo } = await fixtures(4)
   const creature = await repo.purchaseCreature('tit', 'first')
   const ledger = await new Promise<RewardRecord[]>(resolve => {
     const request = db.transaction(REWARDS).objectStore(REWARDS).getAll()

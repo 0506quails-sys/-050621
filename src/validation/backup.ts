@@ -35,7 +35,7 @@ export function validateBackup(raw: unknown): ValidatedBackup {
     invalid('appIdentifier', '풀이 노트에서 내보낸 데이터 백업 JSON을 선택하세요.')
   }
   const version = raw.backupFormatVersion
-  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6) invalid('backupFormatVersion', '지원하지 않는 백업 버전입니다. 백업을 만든 앱의 버전을 확인하세요.')
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7) invalid('backupFormatVersion', '지원하지 않는 백업 버전입니다. 백업을 만든 앱의 버전을 확인하세요.')
   const envelope = fields(raw, [
     'appIdentifier', 'backupFormatVersion', 'databaseSchemaVersion', 'appVersion', 'exportedAt', 'scope', 'data',
   ], '$')
@@ -99,6 +99,9 @@ export function validateBackup(raw: unknown): ValidatedBackup {
     }
     if (version < 6 && data.rewards.some(record => record.kind === 'creature')) {
       invalid('data.rewards', '생태계 분양 기록은 백업 v6에서 읽을 수 있습니다.')
+    }
+    if (version === 6 && data.rewards.some(record => record.kind === 'creature' && record.catalogVersion !== undefined)) {
+      invalid('data.rewards', '확장 카탈로그로 구매한 내역은 백업 v7 이상에서 읽을 수 있습니다.')
     }
     if (version >= 6 && (!Array.isArray(data.creatures) || !data.creatures.every(validCreature) ||
       !validCreatureLedger(data.creatures, data.rewards))) {

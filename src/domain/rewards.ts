@@ -1,5 +1,5 @@
 import type { RaceSession } from './race'
-import type { CreatureSpeciesId } from './ecosystem'
+import type { CATALOG_VERSION, CreatureSpeciesId } from './ecosystem'
 
 export const WIN_POINTS = 5
 export const MAX_REWARD_NAME = 80
@@ -23,6 +23,7 @@ export interface CreaturePurchase {
   creatureId: string
   speciesId: CreatureSpeciesId
   points: number
+  catalogVersion?: typeof CATALOG_VERSION
   at: number
 }
 export type RewardRecord = RewardItem | RewardGoal | VictoryCredit | RewardExchange | CreaturePurchase

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { HABITATS, SPECIES, type Creature, type CreaturePosition, type CreatureSpeciesId, type Habitat } from '../domain/ecosystem'
+import { EcosystemCatalog, SpeciesDetail, SpeciesGrade, creatureAsset, habitatOrder, speciesOrder } from './EcosystemCatalog'
 import { storageMessage } from '../storage/repository'
 import './ecosystem.css'
 
@@ -15,13 +16,9 @@ interface EcosystemProps {
   onDirty: (dirty: boolean) => void
 }
 
-const habitatOrder: Habitat[] = ['forest', 'shore', 'sea']
-const speciesOrder = Object.keys(SPECIES) as CreatureSpeciesId[]
 const landscapeAsset = `${import.meta.env.BASE_URL}art/ecosystem.webp`
 const sceneLimit = 8
 const clamp = (value: number) => Math.max(0, Math.min(1, value))
-const placementInset = 0.16
-const placementSpan = 1 - 2 * placementInset
 const directionButtons = [
   { name: '위로', label: '↑', x: 0, y: -.1 },
   { name: '왼쪽으로', label: '←', x: -.1, y: 0 },
@@ -31,24 +28,52 @@ const directionButtons = [
 
 interface Placement { creature: Creature; position: CreaturePosition }
 
-function asset(species: CreatureSpeciesId) {
-  return `${import.meta.env.BASE_URL}${SPECIES[species].asset}`
+type Species = typeof SPECIES[CreatureSpeciesId]
+type Zone = { left: number; top: number; width: number; height: number; slope?: number }
+
+function placementZone(species: Species): Zone {
+  if (species.habitat === 'forest') {
+    return species.zone === 'canopy' ? { left: .14, top: .18, width: .72, height: .37 } :
+      { left: .15, top: .75, width: .67, height: .14 }
+  }
+  if (species.habitat === 'shore') {
+    if (species.zone === 'surface') return { left: .66, top: .47, width: .17, height: .14 }
+    if (species.motion === 'perch') return { left: .28, top: .10, width: .54, height: .20 }
+    return species.zone === 'tidal' ? { left: .31, top: .57, width: .14, height: .32, slope: .35 } :
+      { left: .11, top: .57, width: .17, height: .32, slope: .35 }
+  }
+  if (species.zone === 'surface') return { left: .15, top: .20, width: .67, height: .21 }
+  if (species.zone === 'seafloor') return { left: .15, top: .74, width: .67, height: .13 }
+  return { left: .15, top: .40, width: .67, height: .33 }
 }
 
-function positionStyle(position: CreaturePosition, habitat: Habitat): CSSProperties {
-  const y = placementInset + placementSpan * position.y
-  // Follow the diagonal shoreline in the panorama.
-  const x = habitat === 'shore' ? .075 + .36 * y + .39 * position.x : placementInset + placementSpan * position.x
-  return { left: `${100 * x}%`, top: `${100 * y}%` }
+function positionStyle(position: CreaturePosition, species: Species): CSSProperties {
+  const zone = placementZone(species)
+  return { left: `${100 * (zone.left + zone.width * position.x + (zone.slope ?? 0) * position.y)}%`,
+    top: `${100 * (zone.top + zone.height * position.y)}%` }
 }
 
-function readPointer(event: MouseEvent<HTMLButtonElement>, habitat: Habitat): CreaturePosition {
+function readPointer(event: MouseEvent<HTMLButtonElement>, species: Species): CreaturePosition {
   const rect = event.currentTarget.getBoundingClientRect()
   if (event.detail === 0 && !(event.clientX || event.clientY)) return { x: .5, y: .5 }
-  const y = clamp(((event.clientY - rect.top) / rect.height - placementInset) / placementSpan)
-  const x = (event.clientX - rect.left) / rect.width
-  return { x: clamp(habitat === 'shore' ? (x - .075 - .36 * (placementInset + placementSpan * y)) / .39 :
-    (x - placementInset) / placementSpan), y }
+  const zone = placementZone(species)
+  const y = clamp(((event.clientY - rect.top) / rect.height - zone.top) / zone.height)
+  const x = ((event.clientX - rect.left) / rect.width - zone.left - (zone.slope ?? 0) * y) / zone.width
+  return { x: clamp(x), y }
+}
+
+function motionStyle(creature: Creature, species: Species, index: number): CSSProperties {
+  const position = creature.position
+  const variation = creature.id.charCodeAt(creature.id.length - 1) % 13
+  const depth = .86 + .18 * position.y
+  const shore = species.zone === 'sand' || species.zone === 'tidal'
+  return { ...positionStyle(position, species), '--eco-delay': `${-.47 * (variation + index)}s`,
+    '--eco-speed': `${(12 + variation * .24) * species.pace}s`,
+    '--eco-distance': `${(shore ? 9 : 18) * Math.min(1.35, species.range)}px`,
+    '--eco-size': `${Math.min(86, Math.max(20, 46 * species.scale * depth))}px`,
+    '--eco-facing': variation % 2 ? 1 : -1,
+    '--eco-depth': 2 + Math.round(position.y * 3),
+  } as CSSProperties
 }
 
 function sceneCreatures(data: Creature[], habitat: Habitat, focused?: string) {
@@ -117,18 +142,20 @@ function Landscape({ data, resting, placement, inspected, onInspect, onMove, hab
         ref={node => { habitats.current[id] = node }}>
         {sceneCreatures(data, id, inspected).filter(creature => creature.id !== placement?.creature.id).map((creature, index) => {
           const species = SPECIES[creature.speciesId]
-          const style = { ...positionStyle(creature.position, id), '--eco-delay': `${-1.7 * index}s` } as CSSProperties
-          const sprite = <img src={asset(creature.speciesId)} alt="" draggable={false} />
+          const style = motionStyle(creature, species, index)
+          const highlight = species.rarity === 'heroic' || species.rarity === 'legendary'
+          const sprite = <img src={creatureAsset(creature.speciesId)} alt="" draggable={false} />
           return resting
-            ? <div key={creature.id} className="eco-creature eco-creature-art" data-motion={species.motion} style={style} aria-hidden="true">{sprite}</div>
-            : <button type="button" key={creature.id} className="eco-creature" data-motion={species.motion}
+            ? <div key={creature.id} className="eco-creature eco-creature-art" data-motion={species.motion} data-highlight={highlight} data-depth={species.zone} style={style} aria-hidden="true">{sprite}</div>
+            : <button type="button" key={creature.id} className="eco-creature" data-motion={species.motion} data-highlight={highlight} data-depth={species.zone}
               style={style} aria-label={species.name} onClick={() => onInspect(creature.id)}>{sprite}</button>
         })}
+        <div className={`eco-front-layer eco-front-${id}`} aria-hidden="true" />
         {placement && placing === id && <>
           <button type="button" className="eco-position-plot" aria-label="배치할 위치 선택"
-            onClick={event => onMove(readPointer(event, id))} />
-          <div className="eco-placement-pin" style={positionStyle(placement.position, id)} aria-hidden="true">
-            <img src={asset(placement.creature.speciesId)} alt="" draggable={false} />
+            onClick={event => onMove(readPointer(event, SPECIES[placement.creature.speciesId]))} />
+          <div className="eco-placement-pin" style={positionStyle(placement.position, SPECIES[placement.creature.speciesId])} aria-hidden="true">
+            <img src={creatureAsset(placement.creature.speciesId)} alt="" draggable={false} />
           </div>
         </>}
       </div>)}
@@ -145,7 +172,8 @@ function showError(cause: unknown) {
 }
 
 export function Ecosystem({ data, balance, writing, error, onBuy, onPlace, onHome, onRestChange, onDirty }: EcosystemProps) {
-  const [panel, setPanel] = useState<'scene' | 'shop' | 'collection'>('scene')
+  const [panel, setPanel] = useState<'scene' | 'shop' | 'collection' | 'book'>('scene')
+  const [detail, setDetail] = useState<CreatureSpeciesId>()
   const [resting, setResting] = useState(false)
   const [habitat, setHabitat] = useState<{ id: Habitat; visit: number }>({ id: 'forest', visit: 0 })
   const [inspectedId, setInspectedId] = useState<string>()
@@ -158,7 +186,10 @@ export function Ecosystem({ data, balance, writing, error, onBuy, onPlace, onHom
   const organisms = data ?? []
   const inspected = organisms.find(item => item.id === inspectedId)
   const ordered = order && SPECIES[order.id]
-  const capped = habitatOrder.some(id => organisms.filter(item => item.placed && SPECIES[item.speciesId].habitat === id).length > sceneLimit)
+  const owned = new Map<CreatureSpeciesId, number>()
+  for (const animal of organisms) owned.set(animal.speciesId, (owned.get(animal.speciesId) ?? 0) + 1)
+  const displayed = new Set(habitatOrder.flatMap(id => sceneCreatures(organisms, id, inspectedId).map(item => item.id)))
+  const capped = organisms.some(item => item.placed && !displayed.has(item.id))
 
   useEffect(() => { onDirty(Boolean(order || placement)) }, [order, placement, onDirty])
   useEffect(() => { if (order) purchaseReview.current?.focus() }, [order])
@@ -233,6 +264,7 @@ export function Ecosystem({ data, balance, writing, error, onBuy, onPlace, onHom
       <button type="button" aria-pressed={panel === 'scene'} disabled={writing || !!order || !!placement} onClick={() => switchPanel('scene')}>풍경</button>
       <button type="button" aria-pressed={panel === 'shop'} disabled={writing || !!order || !!placement} onClick={() => switchPanel('shop')}>상점</button>
       <button type="button" aria-pressed={panel === 'collection'} disabled={writing || !!order || !!placement} onClick={() => switchPanel('collection')}>내 생물</button>
+      <button type="button" aria-pressed={panel === 'book'} disabled={writing || !!order || !!placement} onClick={() => switchPanel('book')}>도감</button>
       <button type="button" onClick={() => setRest(true)} disabled={writing || !!order || !!placement || !data}>휴식 보기</button>
     </div>
     {error && <p role="alert" className="error">{error}</p>}
@@ -264,7 +296,9 @@ export function Ecosystem({ data, balance, writing, error, onBuy, onPlace, onHom
           <button type="button" onClick={() => setInspectedId(undefined)}>정보 닫기</button>
         </div>
         <p>{SPECIES[inspected.speciesId].description}</p>
+        <p><SpeciesGrade rarity={SPECIES[inspected.speciesId].rarity} /></p>
         {inspected.placed && <div className="actions">
+          <button type="button" onClick={() => setDetail(inspected.speciesId)}>자세히 보기</button>
           <button type="button" disabled={writing} onClick={() => startPlacement(inspected)}>위치 옮기기</button>
           <button type="button" disabled={writing} onClick={() => store(inspected)}>보관하기</button>
         </div>}
@@ -283,20 +317,13 @@ export function Ecosystem({ data, balance, writing, error, onBuy, onPlace, onHom
           <button type="button" disabled={writing} onClick={() => { setOrder(undefined); setMessage(undefined) }}>취소</button>
         </div>
       </section>}
-      <ul className="eco-shop-grid">
-        {speciesOrder.map(id => {
-          const species = SPECIES[id]
-          const owned = organisms.filter(item => item.speciesId === id).length
-          return <li className="eco-shop-card" key={id}>
-            <div className={`eco-card-portrait ${species.habitat}`}><img src={asset(id)} alt="" /></div>
-            <h3>{species.name}</h3>
-            <p>{HABITATS[species.habitat].name} · 보유 {owned}마리</p>
-            <div className="eco-buy-row"><strong>{species.cost}P</strong><button type="button"
-              disabled={writing || !data || !!order || balance === undefined || balance < species.cost}
-              onClick={() => { setOrder({ id, requestId: shopRequestId() }); setMessage(undefined) }}>구매하기</button></div>
-          </li>
-        })}
-      </ul>
+      <EcosystemCatalog key="shop" book={false} owned={owned} balance={balance}
+        locked={writing || !data || !!order || !!error}
+        onBuy={id => { setOrder({ id, requestId: shopRequestId() }); setMessage(undefined) }} onView={setDetail} />
+    </section>}
+    {panel === 'book' && <section aria-labelledby="eco-book">
+      <h2 id="eco-book">생물 도감</h2>
+      <EcosystemCatalog key="book" book owned={owned} locked={false} onView={setDetail} />
     </section>}
     {panel === 'collection' && <section aria-labelledby="eco-collection">
       <h2 id="eco-collection">내 생물</h2>
@@ -304,9 +331,12 @@ export function Ecosystem({ data, balance, writing, error, onBuy, onPlace, onHom
         {speciesOrder.flatMap(speciesId => organisms.filter(item => item.speciesId === speciesId).map((item, index) => {
           const species = SPECIES[speciesId]
           return <li key={item.id} className="panel" aria-label={`${species.name} ${index + 1}`}>
-            <img src={asset(item.speciesId)} alt="" />
-            <div><h3>{species.name}</h3><p className="muted">{HABITATS[species.habitat].name} · {item.placed ? '배치됨' : '보관 중'}</p></div>
+            <img src={creatureAsset(item.speciesId)} alt="" />
+            <div><h3>{species.name}</h3><p className="muted">{HABITATS[species.habitat].name} · {
+              !item.placed ? '보관 중' : displayed.has(item.id) ? '배치됨' : '배치됨 · 풍경 표시 한도'
+            }</p></div>
             <div className="actions">
+              <button type="button" onClick={() => setDetail(item.speciesId)}>자세히 보기</button>
               <button type="button" className="primary" disabled={writing} onClick={() => startPlacement(item)}>
                 {item.placed ? '위치 옮기기' : '다시 배치'}</button>
               {item.placed && <button type="button" disabled={writing} onClick={() => store(item)}>보관하기</button>}
@@ -315,5 +345,6 @@ export function Ecosystem({ data, balance, writing, error, onBuy, onPlace, onHom
         }))}
       </ul>}
     </section>}
+    {detail && <SpeciesDetail id={detail} onClose={() => setDetail(undefined)} />}
   </div>
 }

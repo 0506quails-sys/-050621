@@ -1,6 +1,6 @@
 import { MAX_REWARD_NAME, rewardBalance, victoryCredit, WIN_POINTS, type RewardRecord } from '../domain/rewards'
 import type { RaceSession } from '../domain/race'
-import { creatureId, ECOSYSTEM_VERSION, isPurchaseId, isSpeciesId, SPECIES, type Creature, type CreaturePosition } from '../domain/ecosystem'
+import { creatureId, ECOSYSTEM_VERSION, isPurchaseId, isSpeciesId, purchasePrice, type Creature, type CreaturePosition } from '../domain/ecosystem'
 import { isObject } from './input'
 
 const epoch = (raw: unknown): raw is number =>
@@ -21,9 +21,14 @@ function validRecord(raw: unknown): raw is RewardRecord {
       && raw.id === `win:${raw.raceId}` && raw.points === WIN_POINTS
     case 'exchange': return hasOnly('itemId', 'name', 'points', 'at') && raw.id.startsWith('exchange:') && raw.id.length > 9
       && itemId(raw.itemId) && name(raw.name) && points(raw.points) && epoch(raw.at)
-    case 'creature': return hasOnly('creatureId', 'speciesId', 'points', 'at') && raw.creatureId === raw.id
-      && raw.id === creatureId(raw.id.slice(9)) && isPurchaseId(raw.id.slice(9))
-      && isSpeciesId(raw.speciesId) && raw.points === SPECIES[raw.speciesId].cost && epoch(raw.at)
+    case 'creature': {
+      const fields = ['creatureId', 'speciesId', 'points', 'at']
+      if (Object.hasOwn(raw, 'catalogVersion')) fields.push('catalogVersion')
+      return hasOnly(...fields) && raw.creatureId === raw.id
+        && raw.id === creatureId(raw.id.slice(9)) && isPurchaseId(raw.id.slice(9))
+        && isSpeciesId(raw.speciesId) && points(raw.points)
+        && raw.points === purchasePrice(raw.speciesId, raw.catalogVersion) && epoch(raw.at)
+    }
     default: return false
   }
 }
@@ -70,7 +75,7 @@ export function validCreatureLedger(creatures: Creature[], rewards: RewardRecord
     if (entry.kind !== 'creature') continue
     const instance = owned.get(entry.creatureId)
     if (!instance || entry.speciesId !== instance.speciesId || entry.at !== instance.purchasedAt ||
-      entry.points !== SPECIES[instance.speciesId].cost) return false
+      entry.points !== purchasePrice(instance.speciesId, entry.catalogVersion)) return false
     owned.delete(entry.creatureId)
   }
   return owned.size === 0

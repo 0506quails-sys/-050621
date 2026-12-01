@@ -103,6 +103,7 @@ function migrate(db: IDBDatabase, transaction: IDBTransaction, oldVersion: numbe
   }
   if (oldVersion < 5) createGoalStores(db)
   if (oldVersion < 6) db.createObjectStore(CREATURES, { keyPath: 'id' })
+  // v7 records the catalog version on new debits. Legacy records remain intact.
 }
 
 // A persisted UUID uses Web Crypto even on an HTTP origin with getRandomValues only.

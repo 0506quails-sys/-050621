@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import type { GoalData } from '../src/domain/goals'
+import { BACKUP_VERSION } from '../src/domain/settings'
 import fixture from './fixtures/stage1-algebra-backup.json'
 import { sample } from '../src/features/sample'
 import { MAX_BACKUP_BYTES, parseBackup, validateBackup } from '../src/validation/backup'
@@ -11,7 +12,7 @@ test('accepts the original export from stage 1', () => {
 
 test.each([
   [{ appIdentifier: 'another-app' }, 'appIdentifier'],
-  [{ backupFormatVersion: 7 }, 'backupFormatVersion'],
+  [{ backupFormatVersion: BACKUP_VERSION + 1 }, 'backupFormatVersion'],
   [{ databaseSchemaVersion: 2 }, 'databaseSchemaVersion'],
   [{ exportedAt: '2026-02-30T00:00:00.000Z' }, 'exportedAt'],
   [{ data: undefined }, 'data'],

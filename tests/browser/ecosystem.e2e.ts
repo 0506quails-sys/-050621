@@ -24,7 +24,7 @@ function purchase(page: Page, species = bird) {
   return page.getByRole('listitem').filter({ has: heading(page, species) }).getByRole('button', { name: '구매하기', exact: true })
 }
 
-async function seedTwoWins(page: Page) {
+async function seedFourWins(page: Page) {
   await page.clock.install({ time: new Date('2030-01-01T00:00:00Z') })
   await page.clock.pauseAt(new Date('2030-01-01T00:01:00Z'))
   await button(page, '새 문제 세트').tap()
@@ -34,7 +34,7 @@ async function seedTwoWins(page: Page) {
   await page.getByRole('textbox', { name: '초', exact: true }).fill('30')
   await button(page, '문제 세트 저장').tap()
 
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 4; i++) {
     if (i) await button(page, problemTitle).tap()
     await button(page, '경쟁자 시뮬레이션 확인').tap()
     if (i === 0) await button(page, '시뮬레이션 생성').tap()
@@ -54,7 +54,7 @@ async function seedTwoWins(page: Page) {
     await expect(visibleText(page, '승리 보상 +5P')).toBeVisible()
     await button(page, '메인 화면으로').tap()
   }
-  await expect(heading(page, '보유 포인트 10P')).toBeVisible()
+  await expect(heading(page, '보유 포인트 20P')).toBeVisible()
 }
 
 async function exportBackup(page: Page) {
@@ -72,6 +72,36 @@ async function restoreBackup(page: Page, raw: Buffer) {
   await button(page, '복원 확인').tap()
   await button(page, '복원 실행').tap()
   await heading(page, '복원 완료').waitFor()
+}
+
+function formerCatalogForest(raw: Buffer) {
+  const snapshot = JSON.parse(raw.toString()) as BackupEnvelope
+  snapshot.appVersion = '0.10.0'
+  snapshot.backupFormatVersion = 6
+  snapshot.databaseSchemaVersion = 6
+
+  const template = snapshot.data.creatures![0]
+  const debit = snapshot.data.rewards!.find(record => record.kind === 'creature')!
+  const [victory] = snapshot.data.raceSessions!
+  const creatures = snapshot.data.creatures = [] as NonNullable<BackupEnvelope['data']['creatures']>
+  const rewards: NonNullable<BackupEnvelope['data']['rewards']> = snapshot.data.rewards!.filter(record => record.kind !== 'creature')
+  snapshot.data.rewards = rewards
+  const raceSessions = snapshot.data.raceSessions!
+  for (let index = 0; index < 8; index++) {
+    const purchaseId = `synthetic-crowd-${index}`
+    const id = `creature:${purchaseId}`
+    creatures.push({ ...template, id, purchaseId })
+    rewards.push({ id, kind: 'creature', creatureId: id, points: 10, at: debit.at, speciesId: template.speciesId })
+    for (let win = 0; win < 2; win++) {
+      const raceId = `synthetic-crowd-win-${index}-${win}`
+      raceSessions.push({ ...victory, id: raceId })
+      rewards.push({ id: `win:${raceId}`, kind: 'win', points: 5, raceId })
+    }
+  }
+  snapshot.scope.creatureCount = creatures.length
+  snapshot.scope.raceSessionCount = raceSessions.length
+  snapshot.scope.rewardRecordCount = rewards.length
+  return Buffer.from(JSON.stringify(snapshot))
 }
 
 test('ecosystem habitat displays on mobile and rest mode hides purchase and points controls', async ({ page }) => {
@@ -101,9 +131,10 @@ test('ecosystem habitat displays on mobile and rest mode hides purchase and poin
 test('two tabs spend one shared reward once and habitat placement survives offline reload and backup restore', async ({
   page, context, browser,
 }) => {
+  test.setTimeout(45_000)
   await page.goto(appPath)
   await expect(visibleText(page, '오프라인 사용 준비됨')).toBeVisible()
-  await seedTwoWins(page)
+  await seedFourWins(page)
   const home = page.url()
   const unspent = await exportBackup(page)
   await openEcosystem(page)
@@ -133,8 +164,6 @@ test('two tabs spend one shared reward once and habitat placement survives offli
   await expect(button(page, bird)).toHaveCount(1)
   await openShop(page)
   await expect(purchase(page)).toBeDisabled()
-  await page.reload()
-
   await page.reload()
   await expect.poll(() => button(page, bird).locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
   await button(page, bird).tap()
@@ -167,7 +196,7 @@ test('two tabs spend one shared reward once and habitat placement survives offli
   const creature = spent.data.creatures![0]
   expect(creature).toMatchObject({ placed: true, position: { x: expect.any(Number), y: expect.any(Number) } })
   expect(spent.data.rewards?.filter(record => record.kind === 'creature')).toEqual([
-    expect.objectContaining({ creatureId: creature.id, points: 10 }),
+    expect.objectContaining({ creatureId: creature.id, points: 20, catalogVersion: 2 }),
   ])
   await button(page, '백업·복원').tap()
   await restoreBackup(page, unspent.raw)
@@ -189,7 +218,108 @@ test('two tabs spend one shared reward once and habitat placement survives offli
     expect(restoredBackup.data.creatures).toEqual(spent.data.creatures)
     await openEcosystem(restored)
     await expect(button(restored, bird)).toHaveCount(1)
+    await openShop(restored)
+    const ownership = restored.getByRole('combobox', { name: '보유 여부', exact: true })
+    await ownership.selectOption({ label: '보유 중' })
+    await expect(heading(restored, bird)).toBeVisible()
+    await expect(heading(restored, '직박구리')).toHaveCount(0)
+
+    await restored.goto(home)
+    await button(restored, '백업·복원').tap()
+    const legacy = formerCatalogForest(spent.raw)
+    await restoreBackup(restored, legacy)
+    await restoreBackup(restored, legacy)
+    await button(restored, '학습').tap()
+    await expect(heading(restored, '보유 포인트 0P')).toBeVisible()
+    await openEcosystem(restored)
+    await expect(button(restored, bird)).toHaveCount(8)
+    await button(restored, '내 생물').tap()
+    await expect(heading(restored, bird)).toHaveCount(9)
+    await button(restored, '도감').tap()
+    await expect(visibleText(restored, /수집한 종류 1\s*\/\s*\d+종/)).toBeVisible()
+    await button(restored, '학습').tap()
+    const merged = await exportBackup(restored)
+    const creatureDebits = merged.data.rewards!.filter(record => record.kind === 'creature')
+    expect(creatureDebits.filter(record => record.points === 10)).toHaveLength(8)
+    expect(creatureDebits.filter(record => record.points === 20)).toHaveLength(1)
   } finally {
     await fresh.close()
   }
+})
+
+const grades = [
+  { label: '일반', price: 20 },
+  { label: '특별', price: 40 },
+  { label: '희귀', price: 80 },
+  { label: '영웅', price: 140 },
+  { label: '전설', price: 220 },
+]
+const habitats = ['숲', '해안', '바다']
+
+test('searches, filters and sorts the catalog, and previews motion for each grade on a tablet without spending', async ({ page }) => {
+  await page.goto(appPath)
+  await openEcosystem(page)
+  await openShop(page)
+  const shop = page.getByRole('region', { name: '생태계 상점', exact: true })
+  const cards = shop.getByRole('listitem')
+  const query = shop.getByRole('searchbox', { name: '생물 이름 검색', exact: true })
+  const grade = shop.getByRole('combobox', { name: '등급', exact: true })
+  const habitat = shop.getByRole('combobox', { name: '서식지', exact: true })
+  const reorder = shop.getByRole('combobox', { name: '정렬', exact: true })
+  const affordability = shop.getByRole('checkbox', { name: '구매 가능한 생물만', exact: true })
+  const ownership = shop.getByRole('combobox', { name: '보유 여부', exact: true })
+  const balance = page.getByLabel('보유 포인트 0P', { exact: true })
+  const prices = async () => (await shop.locator('li').getByText(/^\d+P$/).allTextContents()).map(price => Number(price.slice(0, -1)))
+
+  await expect.poll(() => cards.count()).toBeGreaterThanOrEqual(60)
+  await reorder.selectOption({ label: '높은 가격순' })
+  await expect.poll(prices).toEqual([...(await prices())].sort((a, b) => b - a))
+  const allPrices = [...new Set(await prices())].sort((a, b) => a - b)
+  expect(allPrices).toEqual(grades.map(entry => entry.price))
+  await reorder.selectOption({ label: '낮은 가격순' })
+  await expect.poll(prices).toEqual([...(await prices())].sort((a, b) => a - b))
+  await query.fill(bird)
+  await expect(cards).toHaveCount(1)
+  await expect(cards.first().getByRole('heading', { name: bird, exact: true })).toBeVisible()
+  await query.fill('')
+  await affordability.check()
+  await expect(cards).toHaveCount(0)
+  await affordability.uncheck()
+  await ownership.selectOption({ label: '보유 중' })
+  await expect(cards).toHaveCount(0)
+  await ownership.selectOption({ label: '미보유' })
+  await expect.poll(() => cards.count()).toBeGreaterThanOrEqual(60)
+
+  for (const viewport of [{ width: 820, height: 1180 }, { width: 1180, height: 820 }]) {
+    await page.setViewportSize(viewport)
+    for (const [index, entry] of grades.entries()) {
+      await habitat.selectOption({ label: habitats[index % habitats.length] })
+      await grade.selectOption({ label: entry.label })
+      const representative = cards.first()
+      await expect(representative.getByText(`${entry.price}P`, { exact: true })).toBeVisible()
+      const name = await representative.getByRole('heading').innerText()
+      await representative.getByRole('button', { name: '자세히 보기', exact: true }).tap()
+
+      const detail = page.getByRole('dialog', { name: '생물 상세', exact: true })
+      const motion = detail.locator('.eco-detail-art img')
+      await expect(detail.getByRole('heading', { name, exact: true })).toBeVisible()
+      await expect.poll(() => motion.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+      await expect.poll(() => motion.evaluate(image => getComputedStyle(image).animationName)).not.toBe('none')
+      await expect(detail.getByRole('button', { name: '구매하기', exact: true })).toHaveCount(0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width)
+      if (index === 0) {
+        await page.emulateMedia({ reducedMotion: 'reduce' })
+        await expect(motion).toHaveCSS('animation-name', 'none')
+        await page.emulateMedia({ reducedMotion: 'no-preference' })
+      }
+      await detail.getByRole('button', { name: '상세 닫기', exact: true }).tap()
+      await expect(detail).toHaveCount(0)
+      await expect(balance).toBeVisible()
+    }
+  }
+
+  await button(page, '도감').tap()
+  await expect(heading(page, '생물 도감')).toBeVisible()
+  await expect(visibleText(page, /수집한 종류 0\s*\/\s*\d+종/)).toBeVisible()
+  await expect(balance).toBeVisible()
 })
