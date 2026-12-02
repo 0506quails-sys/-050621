@@ -1,3 +1,4 @@
+import { problemCounts } from './problems'
 import { learningRecords, type RaceSession } from './race'
 import { DIFFICULTIES, INITIAL_SETTINGS, PERSONALIZATION_POLICY as policy, type Difficulty } from './settings'
 
@@ -129,13 +130,22 @@ export function buildPersonalization(subject: string, sessions: readonly RaceSes
   const evidence = [...byId.keys()].sort()
   const rows = evidence.map(id => {
     const session = byId.get(id)!
-    const wrong = new Set(session.wrong)
+    const set = session.plan.problemSet
+    const counts = problemCounts(set)
+    const misses = { 하: 0, 중: 0, 상: 0 }
+    if (set.sourceType === 'manual') {
+      for (const level of DIFFICULTIES) misses[level] = session.manualWrong![level]
+    } else {
+      const wrong = new Set(session.wrong)
+      for (const question of set.questions) {
+        if (wrong.has(question.number)) misses[question.difficulty]++
+      }
+    }
     const weighted = { 하: 0, 중: 0, 상: 0 }
-    for (const question of session.plan.problemSet.questions) {
-      const level = question.difficulty
-      accuracy[level].questions++
-      if (!wrong.has(question.number)) accuracy[level].correct++
-      weighted[level] += INITIAL_SETTINGS.difficulty[level].timeWeight
+    for (const level of DIFFICULTIES) {
+      accuracy[level].questions += counts[level]
+      accuracy[level].correct += counts[level] - misses[level]
+      weighted[level] = counts[level] * INITIAL_SETTINGS.difficulty[level].timeWeight
     }
     const total = weighted.하 + weighted.중 + weighted.상
     return { x: DIFFICULTIES.map(level => weighted[level] / total),

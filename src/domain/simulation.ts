@@ -1,10 +1,11 @@
 import type { PersonalizationModel } from './personalization'
-import type { ProblemSet } from './problems'
+import { virtualQuestions, type ProblemSet } from './problems'
 import type { TimeSelection } from './timeRecommendation'
 import { PRNG_VERSION, seededRandom } from './random'
 import { DIFFICULTIES, SIMULATION_SETTINGS, type AppSettings, type Difficulty, type SimulationSettings } from './settings'
 
 export const SIMULATION_VERSION = 3
+export const MANUAL_SIMULATION_VERSION = 4
 
 interface ActionInterval {
   kind: 'solve' | 'stall'
@@ -31,7 +32,7 @@ export interface SimulationPlan {
   ability: Record<Difficulty, number>
   expectedSeconds: number
   seed: number
-  algorithmVersion: 1 | 2 | typeof SIMULATION_VERSION
+  algorithmVersion: 1 | 2 | typeof SIMULATION_VERSION | typeof MANUAL_SIMULATION_VERSION
   timeSelection?: TimeSelection
   personalization?: { enabled: boolean; model: PersonalizationModel }
   prngVersion: typeof PRNG_VERSION
@@ -81,13 +82,23 @@ function sampleVariation(next: () => number, bound: number, settings: Simulation
   throw new Error('시간 변동값을 생성하지 못했습니다. 다시 생성해 주세요.')
 }
 
+export function simulationQuestions(problemSet: ProblemSet) {
+  return problemSet.sourceType === 'manual' ? virtualQuestions(problemSet) : problemSet.questions
+}
+
+export function simulationVersionFor(problemSet: ProblemSet) {
+  return problemSet.sourceType === 'manual' ? MANUAL_SIMULATION_VERSION : SIMULATION_VERSION
+}
+
 export function baseTimeFor(problemSet: ProblemSet, expected: number, settings: SimulationSettings,
   personalization: SimulationPlan['personalization'], source?: TimeSelection['source']) {
   const factor = (level: Difficulty) => personalization?.enabled ? personalization.model.timeFactors[level] : 1
   const weight = (level: Difficulty) => settings.difficulty[level].timeWeight
   const recommended = source === 'recommended'
-  const total = problemSet.questions.reduce((sum, { difficulty }) =>
-    sum + (recommended ? weight(difficulty) * factor(difficulty) : weight(difficulty)), 0)
+  const weightForMode = (level: Difficulty) => recommended ? weight(level) * factor(level) : weight(level)
+  const total = problemSet.sourceType === 'manual'
+    ? DIFFICULTIES.reduce((sum, level) => sum + problemSet.counts[level] * weightForMode(level), 0)
+    : problemSet.questions.reduce((sum, { difficulty }) => sum + weightForMode(difficulty), 0)
   if (!Number.isFinite(total) || total <= 0) throw new Error('시간 가중치의 합을 확인하세요.')
   const unit = expected / total
   // Preserve the arithmetic order of saved v1/v2 and manual plans.
@@ -96,8 +107,10 @@ export function baseTimeFor(problemSet: ProblemSet, expected: number, settings: 
 
 export function simulateOpponent(problemSet: ProblemSet, expected: number, seed: number,
   settings: SimulationSettings = SIMULATION_SETTINGS, personalization?: SimulationPlan['personalization'], timeSelection?: TimeSelection): SimulationPlan {
-  if (!Number.isFinite(expected) || expected <= 0 || !Array.isArray(problemSet.questions) ||
-      problemSet.questions.length === 0 || problemSet.questions.some(question => !DIFFICULTIES.includes(question.difficulty))) {
+  const slots = simulationQuestions(problemSet)
+  const manual = problemSet.sourceType === 'manual'
+  if (!Number.isFinite(expected) || expected <= 0 || !Array.isArray(slots) ||
+      slots.length === 0 || slots.some(question => !DIFFICULTIES.includes(question.difficulty))) {
     throw new Error('문항의 난이도와 양수인 전체 예상 시간을 확인하세요.')
   }
   const conditionWeight = validateSimulationSettings(settings)
@@ -111,7 +124,7 @@ export function simulateOpponent(problemSet: ProblemSet, expected: number, seed:
 
   let totalSeconds = 0
   let wrongCount = 0
-  const questions = problemSet.questions.map((question): SimulatedQuestion => {
+  const questions = slots.map((question): SimulatedQuestion => {
     const rule = settings.difficulty[question.difficulty]
     const baseSeconds = baseTime(question.difficulty)
     const variation = sampleVariation(next, rule.variation, settings)
@@ -134,8 +147,9 @@ export function simulateOpponent(problemSet: ProblemSet, expected: number, seed:
       stallSeconds, correctProbability, correct, actions, completedAtSeconds }
   })
   return { problemSet: structuredClone(problemSet), settings: structuredClone(settings), ability,
-    expectedSeconds: expected, seed, algorithmVersion: timeSelection ? SIMULATION_VERSION : 2, prngVersion: PRNG_VERSION,
-    ...(timeSelection ? { timeSelection: structuredClone(timeSelection) } : {}),
+    expectedSeconds: expected, seed, algorithmVersion: manual ? MANUAL_SIMULATION_VERSION : timeSelection ? SIMULATION_VERSION : 2,
+    prngVersion: PRNG_VERSION,
+    ...(manual || timeSelection ? { timeSelection: structuredClone(timeSelection ?? { source: 'manual' as const }) } : {}),
     condition: { ...condition }, questions, totalSeconds, wrongCount,
     ...(personalization ? { personalization: structuredClone(personalization) } : {}) }
 }

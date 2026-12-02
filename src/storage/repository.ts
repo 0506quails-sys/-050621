@@ -5,7 +5,8 @@ import { createRaceStore, raceRepository, RACES, type RaceRepository } from './r
 import { afterRead, complete } from './transaction'
 import { planRestore, sameRestoreSnapshot, sameStoredValue, type BackupData, type BackupEnvelope, type RestoreChoices,
   type RestoreOutcome, type RestorePlan, type ValidatedBackup } from '../domain/backup'
-import type { ProblemInput, ProblemSet } from '../domain/problems'
+import { MANUAL_PROBLEM_RECORD_VERSION, type AnalyzedProblemSet, type ManualProblemInput, type ManualProblemSet,
+  type ProblemInput, type ProblemSet, type ProblemTimeSource } from '../domain/problems'
 import { APP_IDENTIFIER, APP_VERSION, BACKUP_VERSION, DATABASE_VERSION, INITIAL_SETTINGS,
   PROBLEM_RECORD_VERSION, SETTINGS_ID, SETTINGS_RECORD_VERSION, type AppSettings } from '../domain/settings'
 import { validateBackup } from '../validation/backup'
@@ -24,7 +25,11 @@ const SETTINGS = 'appSettings'
 
 export interface Repository {
   list(): Promise<ProblemSet[]>
-  add(input: ProblemInput, total: number): Promise<ProblemSet>
+  add(input: ProblemInput, total: number): Promise<AnalyzedProblemSet>
+  addManual(input: ManualProblemInput, total: number, timeSource: ProblemTimeSource): Promise<ManualProblemSet>
+  updateManual(id: string, revision: number, input: ManualProblemInput, total: number, timeSource: ProblemTimeSource): Promise<ManualProblemSet>
+  duplicateManual(id: string, revision: number): Promise<ManualProblemSet>
+  archiveManual(id: string, revision: number): Promise<ManualProblemSet>
   backup(): Promise<BackupEnvelope>
 }
 
@@ -104,6 +109,7 @@ function migrate(db: IDBDatabase, transaction: IDBTransaction, oldVersion: numbe
   if (oldVersion < 5) createGoalStores(db)
   if (oldVersion < 6) db.createObjectStore(CREATURES, { keyPath: 'id' })
   // v7 records the catalog version on new debits. Legacy records remain intact.
+  // v8 adds manual templates and count grading to existing stores. Old records keep their shape.
 }
 
 // A persisted UUID uses Web Crypto even on an HTTP origin with getRandomValues only.
@@ -165,6 +171,37 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
     return pending
   }
 
+  async function insertProblem<T extends ProblemSet>(record: T): Promise<T> {
+    if (!validProblem(record)) throw new DOMException('Invalid problem set', 'DataValidationError')
+    const transaction = (await open()).transaction(PROBLEMS, 'readwrite')
+    const request = transaction.objectStore(PROBLEMS).add(record)
+    await complete(transaction).catch(error => { throw request.error ?? error })
+    return record
+  }
+
+  function manualFields(input: ManualProblemInput, total: number, timeSource: ProblemTimeSource) {
+    return { title: input.title.trim(), subject: input.subject.trim(), counts: { ...input.counts },
+      defaultExpectedSeconds: total, timeSource: structuredClone(timeSource) }
+  }
+
+  async function changeManual(id: string, revision: number, transform: (record: ManualProblemSet, timestamp: string) => ManualProblemSet) {
+    const transaction = (await open()).transaction(PROBLEMS, 'readwrite')
+    const store = transaction.objectStore(PROBLEMS)
+    const request = store.get(id)
+    return afterRead(transaction, request, () => {
+      const current: unknown = request.result
+      if (!validProblem(current) || current.sourceType !== 'manual' || current.revision !== revision) {
+        throw new Error('다른 화면에서 저장 세트가 바뀌었습니다. 최신 목록을 확인하고 다시 시도하세요.')
+      }
+      const timestamp = new Date(Math.max(now(), Date.parse(current.updatedAt))).toISOString()
+      const next = transform(current, timestamp)
+      if (!validProblem(next)) throw new DOMException('Invalid manual problem set', 'DataValidationError')
+      if (next.id === current.id) store.put(next)
+      else store.add(next)
+      return next
+    })
+  }
+
   return {
     ...raceRepository(open, createId, now),
     ...candidateRepository(open, createId, now),
@@ -181,15 +218,29 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
       return records.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
     },
     async add(input, total) {
-      const now = new Date().toISOString()
-      const record: ProblemSet = { ...input, id: createId(), defaultExpectedSeconds: total,
-        recordVersion: PROBLEM_RECORD_VERSION, createdAt: now, updatedAt: now }
-      if (!validProblem(record)) throw new DOMException('Invalid problem set', 'DataValidationError')
-      const db = await open()
-      const transaction = db.transaction(PROBLEMS, 'readwrite')
-      const request = transaction.objectStore(PROBLEMS).add(record)
-      await complete(transaction).catch(error => { throw request.error ?? error })
-      return record
+      const timestamp = new Date(now()).toISOString()
+      return insertProblem({ ...input, sourceType: 'analyzed', id: createId(), defaultExpectedSeconds: total,
+        recordVersion: PROBLEM_RECORD_VERSION, createdAt: timestamp, updatedAt: timestamp })
+    },
+    async addManual(input, total, timeSource) {
+      const timestamp = new Date(now()).toISOString()
+      return insertProblem({ ...manualFields(input, total, timeSource), id: createId(), sourceType: 'manual',
+        recordVersion: MANUAL_PROBLEM_RECORD_VERSION, revision: 1, archived: false, createdAt: timestamp, updatedAt: timestamp })
+    },
+    updateManual(id, revision, input, total, timeSource) {
+      const fields = manualFields(input, total, timeSource)
+      return changeManual(id, revision, (current, timestamp) => {
+        if (current.archived) throw new Error('보관한 저장 세트는 복제해서 수정할 수 있어요.')
+        return { ...current, ...fields, revision: current.revision + 1, updatedAt: timestamp }
+      })
+    },
+    duplicateManual(id, revision) {
+      return changeManual(id, revision, (current, timestamp) => ({ ...current, id: createId(),
+        title: `${current.title} (복제)`, revision: 1, archived: false, createdAt: timestamp, updatedAt: timestamp }))
+    },
+    archiveManual(id, revision) {
+      return changeManual(id, revision, (current, timestamp) => ({ ...current, archived: true,
+        revision: current.revision + 1, updatedAt: timestamp }))
     },
     async backup() {
       return withBackupData(await open(), 'readonly', data => ({
@@ -259,7 +310,16 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
         for (const { incoming } of raceReplacements) races.put(incoming)
         const problems = transaction.objectStore(PROBLEMS)
         for (const record of current.additions) problems.add(record)
-        for (const { incoming } of replacements) problems.put(incoming)
+        for (const { current, incoming } of replacements) {
+          if ((current.sourceType === 'manual') !== (incoming.sourceType === 'manual')) {
+            throw new Error('같은 세트 ID에 서로 다른 등록 방식이 있습니다. 현재 세트를 유지하세요.')
+          }
+          if (current.sourceType === 'manual' && incoming.sourceType === 'manual') {
+            const replacement = { ...incoming, revision: Math.max(current.revision + 1, incoming.revision) }
+            if (!validProblem(replacement)) throw new DOMException('Invalid manual problem set', 'DataValidationError')
+            problems.put(replacement)
+          } else problems.put(incoming)
+        }
         const incomingSettings = backup.envelope.data.appSettings[0]
         const currentPreference = data.appSettings[0].personalizationEnabled
         const settings = backup.envelope.backupFormatVersion < 3 && currentPreference !== undefined

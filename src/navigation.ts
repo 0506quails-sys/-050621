@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 
-export type Route = { kind: 'home' | 'register' | 'restore' | 'history' | 'rewards' | 'goals' | 'ecosystem' } | { kind: 'detail' | 'simulation' | 'race' | 'goal'; id: string }
+export type Route = { kind: 'home' | 'register' | 'restore' | 'history' | 'rewards' | 'goals' | 'ecosystem' | 'manual' } | { kind: 'detail' | 'simulation' | 'race' | 'goal' | 'manual-edit'; id: string }
 const home: Route = { kind: 'home' }
 
 function readRoute(): Route {
   const hash = window.location.hash
   if (hash === '#/register') return { kind: 'register' }
+  if (hash === '#/manual') return { kind: 'manual' }
   if (hash === '#/restore') return { kind: 'restore' }
   if (hash === '#/history') return { kind: 'history' }
   if (hash === '#/ecosystem') return { kind: 'ecosystem' }
   if (hash === '#/goals') return { kind: 'goals' }
   if (hash === '#/rewards') return { kind: 'rewards' }
-  const match = /^#\/(detail|simulation|race-setup|race|goal)\/([^/]+)$/.exec(hash)
+  const match = /^#\/(detail|simulation|race-setup|race|goal|manual-edit)\/([^/]+)$/.exec(hash)
   if (match) {
     try {
-      return { kind: match[1] === 'race-setup' ? 'simulation' : match[1] as 'detail' | 'simulation' | 'race' | 'goal', id: decodeURIComponent(match[2]) }
+      return { kind: match[1] === 'race-setup' ? 'simulation' : match[1] as 'detail' | 'simulation' | 'race' | 'goal' | 'manual-edit', id: decodeURIComponent(match[2]) }
     } catch {
       return home
     }

@@ -26,7 +26,7 @@ test('distinguishes broken JSON, a renamed ZIP, registration JSON and file size'
   expect(() => parseBackup(new TextEncoder().encode('{oops').buffer)).toThrow('UTF-8 JSON')
   expect(() => parseBackup(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xFF]).buffer)).toThrow('ZIP 파일')
   expect(() => parseBackup(new ArrayBuffer(MAX_BACKUP_BYTES + 1))).toThrow('32 MiB')
-  expect(() => validateBackup(sample)).toThrow('새 문제 세트')
+  expect(() => validateBackup(sample)).toThrow('분석 JSON 등록')
 })
 
 test('rejects duplicate IDs and excessive set counts', () => {

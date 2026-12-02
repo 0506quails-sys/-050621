@@ -2,11 +2,39 @@ import { formatDuration, formatRecordDate, nextRaceDisplayTick, outcomeLabels, s
 import { useEffect, useRef, useState } from 'react'
 import { CLOCK_CHECKPOINT_MS, clockSignal, elapsedSeconds, isActive, MAX_DRAFT_LENGTH, opponentProgress,
   type ClockSignal, type RaceAction, type RaceSession } from '../domain/race'
+import type { DifficultyCounts } from '../domain/problems'
+import { DIFFICULTIES, type Difficulty } from '../domain/settings'
 import { RaceChangedError, type RaceRepository } from '../storage/races'
 import { storageMessage } from '../storage/repository'
 
 import { WIN_POINTS, type RewardSummary } from '../domain/rewards'
 import { RewardGoal } from './Rewards'
+type CountFields = Record<Difficulty, string>
+
+function countFields(race: RaceSession): CountFields {
+  const caps = race.plan.problemSet.sourceType === 'manual' ? race.plan.problemSet.counts : undefined
+  const field = (level: Difficulty) => race.manualDraft?.[level]?.toString() ?? (caps?.[level] === 0 ? '0' : '')
+  return { 하: field('하'), 중: field('중'), 상: field('상') }
+}
+
+function sameCountFields(first: CountFields, second: CountFields) {
+  return DIFFICULTIES.every(level => first[level] === second[level])
+}
+
+function readWrongCounts(fields: CountFields, caps: DifficultyCounts, requireAll: boolean): Partial<DifficultyCounts> {
+  const counts: Partial<DifficultyCounts> = {}
+  for (const level of DIFFICULTIES) {
+    const input = fields[level].trim()
+    if (!requireAll && input === '') continue
+    const value = Number(input)
+    if (!/^\d+$/.test(input) || !Number.isSafeInteger(value) || value > caps[level]) {
+      throw new Error(`${level} 오답 수를 0~${caps[level]} 사이의 정수로 입력하세요.`)
+    }
+    counts[level] = value
+  }
+  return counts
+}
+
 const percent = new Intl.NumberFormat('ko-KR', { style: 'percent', maximumFractionDigits: 2 })
 
 export const raceLabels = {
@@ -24,6 +52,7 @@ export function RaceRecord({ race, opponent, onHome }: { race: RaceSession; oppo
   return <>
     <h1>{race.status === 'cancelled' ? '중단된 경쟁' : '경쟁 결과'}</h1>
     <p className="intro">{race.plan.problemSet.title} · {opponent} · 예상 시간 {formatDuration(race.plan.expectedSeconds)}</p>
+    {race.roundMemo && <p className="muted">회차·범위 메모 · {race.roundMemo}</p>}
     {race.finishedAt !== undefined && <p className="muted">
       기록 시각 <time dateTime={new Date(race.finishedAt).toISOString()}>{formatRecordDate(race.finishedAt)}</time>
     </p>}
@@ -50,6 +79,11 @@ export function RaceRecord({ race, opponent, onHome }: { race: RaceSession; oppo
         </table>
       </div>
     </section>}
+    {race.manualWrong && result && <section className="panel">
+      <h2>내 난이도별 오답</h2>
+      <p>정답 {count - result.user.wrong}개 · 오답 {result.user.wrong}개</p>
+      <p>{DIFFICULTIES.map(level => `${level} ${race.manualWrong![level]}개`).join(' · ')}</p>
+    </section>}
     {race.status === 'cancelled' && <p>중단 기록으로 보관했습니다.</p>}
     <div className="result-actions"><button type="button" className="primary" onClick={onHome}>메인 화면으로</button></div>
   </>
@@ -72,6 +106,10 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
   const seen = useRef(0)
   const [draft, setDraft] = useState(race.draft)
   const draftRef = useRef(draft)
+  const [wrongCounts, setWrongCounts] = useState(() => countFields(race))
+  const countRef = useRef(wrongCounts)
+  const manualCaps = race.plan.problemSet.sourceType === 'manual' ? race.plan.problemSet.counts : undefined
+  const countsDirty = !!manualCaps && !sameCountFields(wrongCounts, countFields(race))
   const [allCorrect, setAllCorrect] = useState(false)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
@@ -83,8 +121,22 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
   const clockEvent = useRef<ClockSignal | undefined>(undefined)
   const active = isActive(race.status)
 
-  function syncDraft(previous: RaceSession, next: RaceSession) {
-    if (draftRef.current === previous.draft) {
+  function syncDraft(previous: RaceSession, next: RaceSession, submitted?: Partial<DifficultyCounts>) {
+    if (next.plan.problemSet.sourceType === 'manual') {
+      const before = countFields(previous)
+      const after = countFields(next)
+      const fieldMatches = (level: Difficulty) => {
+        const value = countRef.current[level].trim()
+        return (value === '' ? undefined : Number(value)) === submitted?.[level]
+      }
+      if (sameCountFields(countRef.current, before) || (submitted && DIFFICULTIES.every(fieldMatches))) {
+        countRef.current = after
+        setWrongCounts(after)
+      } else if (!sameCountFields(before, after) && !sameCountFields(countRef.current, after)) {
+        setManualDraft(true)
+        setError('다른 화면에서 채점 초안이 바뀌었습니다. 오답 수를 확인한 뒤 다시 저장해 주세요.')
+      }
+    } else if (draftRef.current === previous.draft) {
       draftRef.current = next.draft
       setDraft(next.draft)
     } else if (previous.draft !== next.draft && draftRef.current !== next.draft) {
@@ -109,7 +161,7 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
       const observed = clockEvent.current
       const next = await repository.updateRace(previous.id, previous.revision, action, at, observed)
       if (observed === clockEvent.current) clockEvent.current = undefined
-      syncDraft(previous, next)
+      syncDraft(previous, next, action.type === 'manual-draft' || action.type === 'manual-grade' ? action.counts : undefined)
       setNow(Date.now())
       callbacks.current.onChanged(next)
       if (action.type === 'complete' && next.status === 'running') {
@@ -118,7 +170,7 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
     } catch (cause) {
       const stale = cause instanceof RaceChangedError
       if (!background || !stale) setError(message(cause))
-      if (!background && action.type === 'draft') setManualDraft(true)
+      if (!background && (action.type === 'draft' || action.type === 'manual-draft')) setManualDraft(true)
       if (stale) {
         try {
           const next = await repository.race(previous.id)
@@ -161,7 +213,7 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
       if (session.status === 'running' && session.startedAt !== undefined) {
         const { completed } = opponentProgress(session.plan, elapsedSeconds(session.startedAt, sample.wall))
         if (live && completed === seen.current + 1) {
-          setNotice(session.plan.questions[completed - 1].number)
+          setNotice(session.plan.problemSet.sourceType === 'manual' ? String(completed) : session.plan.questions[completed - 1].number)
           window.clearTimeout(noticeTimer)
           noticeTimer = window.setTimeout(() => setNotice(''), 2800)
         }
@@ -196,17 +248,46 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
   }, [active, race.id, race.startedAt, race.status, shown])
 
   useEffect(() => {
-    if (race.status !== 'grading' || draft === race.draft || manualDraft || pending || writing) return
+    if (race.status !== 'grading' || manualDraft || pending || writing) return
+    let action: RaceAction
+    if (manualCaps) {
+      if (!countsDirty) return
+      try { action = { type: 'manual-draft', counts: readWrongCounts(wrongCounts, manualCaps, false) } }
+      catch { return }
+    } else {
+      if (draft === race.draft) return
+      action = { type: 'draft', text: draft }
+    }
     const timer = window.setTimeout(() => {
-      if (!running.current) void dispatchRef.current({ type: 'draft', text: draft }, Date.now())
+      if (!running.current) void dispatchRef.current(action, Date.now())
     }, 350)
     return () => window.clearTimeout(timer)
-  }, [draft, race.draft, race.status, manualDraft, pending, writing])
+  }, [draft, race.draft, race.status, manualDraft, pending, writing, manualCaps, countsDirty, wrongCounts])
 
   function changeDraft(text: string) {
     draftRef.current = text
     setDraft(text)
     setManualDraft(false)
+  }
+
+  function editCount(level: Difficulty, value: string) {
+    const next = { ...countRef.current, [level]: value }
+    countRef.current = next
+    setWrongCounts(next)
+    setError('')
+    setManualDraft(false)
+  }
+
+  function saveCounts(final: boolean) {
+    if (!manualCaps) return
+    try {
+      if (final) {
+        const complete = readWrongCounts(countRef.current, manualCaps, true) as DifficultyCounts
+        void dispatch({ type: 'manual-grade', counts: complete }, Date.now())
+      } else {
+        void dispatch({ type: 'manual-draft', counts: readWrongCounts(countRef.current, manualCaps, false) }, Date.now())
+      }
+    } catch (cause) { setError(message(cause)) }
   }
 
   if (!active) return <RaceRecord race={race} opponent={opponent} onHome={onHome} />
@@ -216,6 +297,7 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
   return <>
     <h1>{raceLabels[race.status]}</h1>
     <p className="intro">{race.plan.problemSet.title} · {opponent}</p>
+    {race.roundMemo && <p className="muted">회차·범위 메모 · {race.roundMemo}</p>}
     {error && <p className="error" role="alert">{error}</p>}
     {race.clock.events.length > 0 && <p className="warning">기기 시각 역행 또는 불일치가 감지되어 기록했습니다.</p>}
     {race.status === 'prepared' ? <section className="panel">
@@ -243,7 +325,7 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
         {progress.completed === race.plan.questions.length - 1 && <p><strong>상대에게 마지막 한 문제가 남았어요</strong></p>}
         {progress.status === '완료' && <p><strong>상대 풀이 완료</strong> · 정확도까지 채점한 뒤 승패가 결정돼요</p>}
         <div role="status" aria-atomic="true">
-          {notice && shown && race.status === 'running' && <p className="opponent-notice" key={notice}>{opponent}가 {notice}번 문제를 완료했어</p>}
+          {notice && shown && race.status === 'running' && <p className="opponent-notice" key={notice}>{opponent}가 {manualCaps ? `문제 ${notice}개를 완료했어` : `${notice}번 문제를 완료했어`}</p>}
         </div>
       </section>
       {race.status === 'running' && <button type="button" className="primary" disabled={blocked}
@@ -251,7 +333,22 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
       {race.opponentFastForwarded && <p>남은 경쟁자 행동을 빨리감기했습니다.</p>}
       {race.status === 'waiting' && <p role="status">채점 결과를 불러오는 중입니다.</p>}
     </section>}
-    {race.status === 'grading' && <section className="panel">
+    {race.status === 'grading' && manualCaps && <section className="panel manual-grading">
+      <h2>난이도별 오답 입력</h2>
+      <p>틀렸거나 풀지 못한 문제 수를 난이도별로 입력하세요. 오답이 없으면 0을 입력하세요.</p>
+      <div className="manual-count-grid">{DIFFICULTIES.map(level => <div key={level}>
+        <label htmlFor={`wrong-count-${level}`}>{level} 오답 수</label>
+        <input id={`wrong-count-${level}`} inputMode="numeric" type="text" value={wrongCounts[level]} disabled={blocked || manualCaps[level] === 0}
+          onChange={event => editCount(level, event.target.value)} aria-describedby={`wrong-cap-${level}`} />
+        <small id={`wrong-cap-${level}`} className="muted">최대 {manualCaps[level]}개</small>
+      </div>)}</div>
+      <p role="status">{!countsDirty ? '채점 초안이 저장되었습니다.' : pending ? '저장 중…' : '저장되지 않은 채점 초안이 있습니다.'}</p>
+      <div className="actions">
+        <button type="button" disabled={blocked || !countsDirty} onClick={() => saveCounts(false)}>채점 초안 저장</button>
+        <button type="button" className="primary" disabled={blocked} onClick={() => saveCounts(true)}>채점 확정</button>
+      </div>
+    </section>}
+    {race.status === 'grading' && !manualCaps && <section className="panel">
       <h2>오답 입력</h2>
       <p>직접 채점한 뒤 틀렸거나 풀지 못한 문항 번호를 입력하세요. 예: 1, 3-1</p>
       <p className="muted">사용 가능한 문항: {race.plan.questions.map(q => q.number).join(', ')}</p>

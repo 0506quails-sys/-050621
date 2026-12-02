@@ -16,7 +16,7 @@ async function assertNoResults(page: Page) {
 
 async function prepare(page: Page) {
   await page.goto('/study-pace/')
-  await page.getByRole('button', { name: '새 문제 세트' }).tap()
+  await page.getByRole('button', { name: '분석 JSON 등록' }).tap()
   await page.getByLabel('JSON 붙여넣기').fill(JSON.stringify(sample))
   await page.getByRole('button', { name: '입력 검증' }).tap()
   await page.getByRole('textbox', { name: '분', exact: true }).fill('0')

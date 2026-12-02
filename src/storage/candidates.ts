@@ -2,7 +2,7 @@ import { candidateRequests, type OpponentCandidate } from '../domain/candidates'
 import { buildPersonalization } from '../domain/personalization'
 import { recommendTime, type TimeSelection } from '../domain/timeRecommendation'
 import { SETTINGS_ID } from '../domain/settings'
-import { simulateOpponent, SIMULATION_VERSION, simulationSettingsFor } from '../domain/simulation'
+import { simulateOpponent, simulationVersionFor, simulationSettingsFor } from '../domain/simulation'
 import { validCandidate, validRace } from '../validation/race'
 import { validProblem, validSettings } from '../validation/records'
 import { afterRead } from './transaction'
@@ -18,7 +18,7 @@ function newestFirst(a: OpponentCandidate, b: OpponentCandidate) {
 
 export interface CandidateRepository {
   candidates(): Promise<OpponentCandidate[]>
-  generateCandidates(problemId: string, expected: number, source?: TimeSelection['source']): Promise<OpponentCandidate[]>
+  generateCandidates(problemId: string, expected: number, source?: TimeSelection['source'], templateRevision?: number): Promise<OpponentCandidate[]>
   personalizationEnabled(): Promise<boolean>
   setPersonalization(enabled: boolean): Promise<void>
 }
@@ -36,7 +36,7 @@ export function candidateRepository(open: () => Promise<IDBDatabase>, createId: 
         return items.sort(newestFirst)
       })
     },
-    async generateCandidates(problemId, expected, source = 'manual') {
+    async generateCandidates(problemId, expected, source = 'manual', templateRevision) {
       if (!Number.isSafeInteger(expected) || expected <= 0) throw new Error('전체 예상 시간을 확인하세요.')
       const isLatest = startRequest(problemId)
       try { replacements.get(problemId)?.abort() } catch { /* The earlier replacement already finished. */ }
@@ -57,7 +57,15 @@ export function candidateRepository(open: () => Promise<IDBDatabase>, createId: 
             || !sessions.every(validRace) || !previous.every(validCandidate)) {
             throw new DOMException('Invalid simulation data', 'DataValidationError')
           }
-          const recommendation = recommendTime(problem.result, sessions)
+          if (problem.result.sourceType === 'manual' && (problem.result.archived ||
+            (templateRevision !== undefined && problem.result.revision !== templateRevision))) {
+            throw new Error('저장 세트가 바뀌었습니다. 최신 내용으로 다시 열어 주세요.')
+          }
+          const currentRecommendation = recommendTime(problem.result, sessions)
+          const savedRecommendation = problem.result.sourceType === 'manual' && problem.result.timeSource.mode === 'recommended'
+            ? problem.result.timeSource.recommendation : undefined
+          const recommendation = source === 'recommended' && currentRecommendation?.seconds !== expected &&
+            savedRecommendation?.seconds === expected ? savedRecommendation : currentRecommendation
           if (source === 'recommended' && recommendation?.seconds !== expected) {
             throw new Error('추천 시간이 바뀌었습니다. 최신 추천 시간을 다시 적용하세요.')
           }
@@ -67,7 +75,7 @@ export function candidateRepository(open: () => Promise<IDBDatabase>, createId: 
           const snapshot = settings.result
           const personalization = { enabled: snapshot.personalizationEnabled ?? true,
             model: buildPersonalization(problem.result.subject, sessions) }
-          const configuration = simulationSettingsFor(snapshot, SIMULATION_VERSION)
+          const configuration = simulationSettingsFor(snapshot, simulationVersionFor(problem.result))
           const seeds = crypto.getRandomValues(new Uint32Array(3))
           const generated = Array.from(seeds, seed => {
             const candidate: OpponentCandidate = { id: createId(), recordVersion: 1, createdAt: now(),

@@ -102,6 +102,16 @@ export function sameStoredValue(a: unknown, b: unknown): boolean {
     keys.every(key => Object.hasOwn(second, key) && sameStoredValue(first[key], second[key]))
 }
 
+function sameRestoredProblem(current: ProblemSet, incoming: ProblemSet) {
+  if (current.sourceType === 'manual' && incoming.sourceType === 'manual') {
+    return sameStoredValue(current, { ...incoming, revision: current.revision })
+  }
+  if (current.sourceType !== 'manual' && incoming.sourceType !== 'manual') {
+    return sameStoredValue({ ...current, sourceType: 'analyzed' }, { ...incoming, sourceType: 'analyzed' })
+  }
+  return false
+}
+
 export function planRestore(backup: ValidatedBackup, snapshot: BackupData): RestorePlan {
   const byId = new Map(snapshot.problemSets.map(record => [record.id, record]))
   const plan: RestorePlan = { backup, snapshot, additions: [], identicalCount: 0, conflicts: [], raceAdditions: [], raceIdenticalCount: 0, raceConflicts: [],
@@ -110,7 +120,7 @@ export function planRestore(backup: ValidatedBackup, snapshot: BackupData): Rest
   for (const incoming of backup.envelope.data.problemSets) {
     const current = byId.get(incoming.id)
     if (!current) plan.additions.push(incoming)
-    else if (sameStoredValue(current, incoming)) plan.identicalCount++
+    else if (sameRestoredProblem(current, incoming)) plan.identicalCount++
     else plan.conflicts.push({ current, incoming })
   }
   const races = new Map(snapshot.raceSessions?.map(record => [record.id, record]))

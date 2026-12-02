@@ -55,7 +55,7 @@ const heading = (page: Page, name: string) => page.getByRole('heading', { name, 
 const ready = (page: Page) => page.getByText('오프라인 사용 준비됨', { exact: true })
 
 async function registerProblem(page: Page) {
-  await button(page, '새 문제 세트').click()
+  await button(page, '분석 JSON 등록').click()
   await page.getByLabel('JSON 붙여넣기').fill(sample)
   await button(page, '입력 검증').click()
   await page.getByRole('textbox', { name: '분', exact: true }).fill('0')
@@ -179,7 +179,7 @@ test('explicit update protects tabs, active races and drafts, preserves plans an
   await other.goto(site.url)
   await expect(ready(other)).toBeVisible()
   await expect(apply).toBeEnabled()
-  await other.getByRole('button', { name: '새 문제 세트', exact: true }).click()
+  await other.getByRole('button', { name: '분석 JSON 등록', exact: true }).click()
   await other.getByLabel('JSON 붙여넣기').fill(sample)
   await apply.click()
   await expect(page.getByText(/다른 탭이나 설치 창을 닫은 뒤/)).toBeVisible()
@@ -204,12 +204,12 @@ test('explicit update protects tabs, active races and drafts, preserves plans an
   await button(page, '취소').click()
   await button(page, '홈으로').click()
 
-  await button(page, '새 문제 세트').click()
+  await button(page, '분석 JSON 등록').click()
   await page.getByLabel('JSON 붙여넣기').fill(sample)
   await expect(apply).toBeDisabled()
   await button(page, '뒤로').click()
   await expect(apply).toBeDisabled()
-  await button(page, '새 문제 세트').click()
+  await button(page, '분석 JSON 등록').click()
   await page.getByLabel('JSON 붙여넣기').fill('')
   await button(page, '뒤로').click()
   await expect(apply).toBeEnabled()

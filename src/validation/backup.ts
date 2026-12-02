@@ -1,6 +1,6 @@
 import type { BackupEnvelope, ValidatedBackup } from '../domain/backup'
 import { CREATURES } from '../domain/ecosystem'
-import { isActive, RACE_VERSION } from '../domain/race'
+import { isActive, MANUAL_RACE_VERSION, RACE_VERSION } from '../domain/race'
 import { validCandidate, validRace } from './race'
 import { APP_IDENTIFIER } from '../domain/settings'
 import { isObject } from './input'
@@ -29,13 +29,15 @@ function fields(value: unknown, keys: readonly string[], path: string) {
 export function validateBackup(raw: unknown): ValidatedBackup {
   if (isObject(raw) && Object.hasOwn(raw, 'schemaVersion') && Object.hasOwn(raw, 'questions') &&
       !Object.hasOwn(raw, 'backupFormatVersion')) {
-    throw new BackupValidationError('문제 등록용 JSON입니다. 문제 세트 목록에서 새 문제 세트를 선택해 등록하세요.')
+    throw new BackupValidationError('문제 등록용 JSON입니다. 문제 세트 목록에서 분석 JSON 등록을 선택하세요.')
   }
   if (!isObject(raw) || raw.appIdentifier !== APP_IDENTIFIER) {
     invalid('appIdentifier', '풀이 노트에서 내보낸 데이터 백업 JSON을 선택하세요.')
   }
   const version = raw.backupFormatVersion
-  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7) invalid('backupFormatVersion', '지원하지 않는 백업 버전입니다. 백업을 만든 앱의 버전을 확인하세요.')
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8) {
+    invalid('backupFormatVersion', '지원하지 않는 백업 버전입니다. 백업을 만든 앱의 버전을 확인하세요.')
+  }
   const envelope = fields(raw, [
     'appIdentifier', 'backupFormatVersion', 'databaseSchemaVersion', 'appVersion', 'exportedAt', 'scope', 'data',
   ], '$')
@@ -62,6 +64,7 @@ export function validateBackup(raw: unknown): ValidatedBackup {
   for (const [index, record] of data.problemSets.entries()) {
     const path = `data.problemSets[${index}]`
     if (!validProblem(record)) invalid(path, '문제 세트가 올바르지 않습니다. 원본 백업의 ID, 날짜, 시간과 문항을 확인하세요.')
+    if (version < 8 && record.sourceType !== undefined) invalid(path, '등록 방식을 기록한 문제 세트는 백업 v8 이상에서 읽을 수 있습니다.')
     if (seen.has(record.id)) invalid(`${path}.id`, '같은 문제 세트 ID가 백업에 여러 번 있습니다.')
     seen.add(record.id)
   }
@@ -74,8 +77,10 @@ export function validateBackup(raw: unknown): ValidatedBackup {
     let active = 0
     for (const [index, race] of data.raceSessions.entries()) {
       const path = `data.raceSessions[${index}]`
-      if (isObject(race) && race.recordVersion !== 1 && (version === 2 || race.recordVersion !== RACE_VERSION)) invalid(path, '지원하지 않는 경쟁 기록 버전입니다.')
+      if (isObject(race) && race.recordVersion !== 1 && !(version >= 3 && race.recordVersion === RACE_VERSION) &&
+        !(version >= 8 && race.recordVersion === MANUAL_RACE_VERSION)) invalid(path, '지원하지 않는 경쟁 기록 버전입니다.')
       if (!validRace(race)) invalid(path, '저장된 경쟁 계획, 상태 또는 결과가 올바르지 않습니다.')
+      if (version < 8 && race.plan.problemSet.sourceType !== undefined) invalid(path, '등록 방식을 기록한 경쟁은 백업 v8 이상에서 읽을 수 있습니다.')
       if (raceIds.has(race.id)) invalid(path, '같은 경쟁 ID가 백업에 여러 번 있습니다.')
       raceIds.add(race.id)
       if (isActive(race.status) && ++active > 1) invalid(path, '백업에 활성 경쟁이 둘 이상 있습니다.')
@@ -89,6 +94,7 @@ export function validateBackup(raw: unknown): ValidatedBackup {
     for (const [index, candidate] of data.opponentCandidates.entries()) {
       const path = `data.opponentCandidates[${index}]`
       if (!validCandidate(candidate)) invalid(path, '저장된 후보 계획 또는 개인화 모델이 올바르지 않습니다.')
+      if (version < 8 && candidate.plan.problemSet.sourceType !== undefined) invalid(path, '등록 방식을 기록한 상대 후보는 백업 v8 이상에서 읽을 수 있습니다.')
       if (ids.has(candidate.id)) invalid(path, '같은 상대 후보 ID가 백업에 여러 번 있습니다.')
       ids.add(candidate.id)
     }

@@ -7,7 +7,7 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const field = (page: Page, name: '분' | '초') => page.getByRole('textbox', { name, exact: true })
 
 async function addSet(page: Page, input: typeof sample) {
-  await button(page, '새 문제 세트').tap()
+  await button(page, '분석 JSON 등록').tap()
   await page.getByLabel('JSON 붙여넣기').fill(JSON.stringify(input))
   await button(page, '입력 검증').tap()
   await field(page, '분').fill('2')

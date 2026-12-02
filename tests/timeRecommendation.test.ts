@@ -1,7 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { expect, test } from 'vitest'
 import { buildPersonalization } from '../src/domain/personalization'
-import type { ProblemSet } from '../src/domain/problems'
+import type { AnalyzedProblemSet } from '../src/domain/problems'
 import { transitionRace, type RaceSession } from '../src/domain/race'
 import type { AppSettings } from '../src/domain/settings'
 import { simulateOpponent } from '../src/domain/simulation'
@@ -10,14 +10,14 @@ import { createRepository } from '../src/storage/repository'
 import { validateBackup } from '../src/validation/backup'
 import fixture from './fixtures/stage1-algebra-backup.json'
 
-const set = fixture.data.problemSets[0] as ProblemSet
+const set = fixture.data.problemSets[0] as AnalyzedProblemSet
 const settings = fixture.data.appSettings[0] as AppSettings
 const low = { ...set, questions: [set.questions[0]] }
 const high = { ...set, questions: [set.questions[2]] }
 const start = 1_800_000_000_000
 const keep = { replaceIds: new Set<string>(), applySettings: true }
 
-function completed(id: string, problemSet: ProblemSet, seconds: number, at = start, expected = 60): RaceSession {
+function completed(id: string, problemSet: AnalyzedProblemSet, seconds: number, at = start, expected = 60): RaceSession {
   const plan = { ...simulateOpponent(problemSet, expected, 42), algorithmVersion: 1 as const }
   const prepared: RaceSession = { id, recordVersion: 1, scoreVersion: 1, revision: 0, status: 'prepared',
     activeKey: 1, plan, settingsSnapshot: settings, preparedAt: at, draft: '', clock: { observedAt: at, events: [] } }

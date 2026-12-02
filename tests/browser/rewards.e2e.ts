@@ -18,7 +18,7 @@ async function createReward(page: Page, name: string, points: string) {
 }
 
 async function prepare(page: Page) {
-  await button(page, '새 문제 세트').click()
+  await button(page, '분석 JSON 등록').click()
   await page.getByLabel('JSON 붙여넣기').fill(sample)
   await button(page, '입력 검증').click()
   await page.getByRole('textbox', { name: '분', exact: true }).fill('0')

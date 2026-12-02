@@ -74,9 +74,11 @@ test('shows differences at tablet size, cancels safely, then applies the selecte
   const original = await readFile(fixture)
   const changed = JSON.parse(original.toString()) as BackupEnvelope
   const title = '<img src=x onerror="alert(1)">'
-  changed.data.problemSets[0].title = title
-  changed.data.problemSets[0].defaultExpectedSeconds = 600
-  changed.data.problemSets[0].questions[0].concepts = ['가상 수정 개념']
+  const [originalSet] = changed.data.problemSets
+  if (originalSet.sourceType === 'manual') throw new Error('Expected the legacy analyzed fixture')
+  originalSet.title = title
+  originalSet.defaultExpectedSeconds = 600
+  originalSet.questions[0].concepts = ['가상 수정 개념']
 
   await openRestore(page)
   await chooseFile(page, original)
@@ -136,7 +138,7 @@ test('rejects registration JSON and preserves existing data after a forced quota
   await finish(page)
   const before = await download(page)
   await chooseFile(page, '{"schemaVersion":1,"questions":[]}')
-  await expect(page.getByRole('alert')).toContainText('새 문제 세트')
+  await expect(page.getByRole('alert')).toContainText('분석 JSON 등록')
   await expect(page.getByRole('heading', { name: '복원 미리보기' })).toHaveCount(0)
   const adding = JSON.parse(original.toString()) as BackupEnvelope
   adding.data.problemSets[0].id = 'synthetic-quota-fixture'

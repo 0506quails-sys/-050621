@@ -122,10 +122,13 @@ button.eco-creature {
 [data-motion="scuttle"] img, [data-motion="walk"] img { animation-name: eco-walk; }
 [data-motion="flutter"] img { animation-name: eco-flutter; }
 [data-motion="float"] img { animation-name: eco-float; }
-[data-motion="swim"] img { animation-name: eco-swim; }
+[data-motion="swim"] img { animation-name: eco-swim, eco-swim-facing; }
+.eco-world [data-motion="swim"] img, .eco-detail-art[data-motion="swim"] img {
+  animation-timing-function: ease-in-out, step-end;
+}
 [data-motion="wade"] img { animation-name: eco-wade; }
 [data-motion="bottom"] img { animation-name: eco-bottom; }
-[data-highlight="true"][data-motion="swim"] img { animation-name: eco-highlight-swim; }
+[data-highlight="true"][data-motion="swim"] img { animation-name: eco-highlight-swim, eco-swim-facing; }
 [data-highlight="true"]:is([data-motion="perch"], [data-motion="flutter"]) img { animation-name: eco-highlight-flight; }
 [data-highlight="true"]:is([data-motion="walk"], [data-motion="scuttle"], [data-motion="wade"]) img { animation-name: eco-highlight-walk; }
 [data-highlight="true"]:is([data-motion="float"], [data-motion="bottom"]) img { animation-name: eco-highlight-float; }
@@ -150,11 +153,13 @@ button.eco-creature {
   74% { transform: translate(calc(var(--eco-distance) * -.34),4px); }
 }
 @keyframes eco-swim {
-  0%, 100% { transform: translateX(0) scaleX(1); }
-  26%, 40% { transform: translate(calc(var(--eco-distance) * .55),-3px) scaleX(1); }
-  44% { transform: translate(calc(var(--eco-distance) * .55),-3px) scaleX(-1); }
-  74%, 90% { transform: translate(calc(var(--eco-distance) * -.50),2px) scaleX(-1); }
-  94% { transform: translate(calc(var(--eco-distance) * -.50),2px) scaleX(1); }
+  0%, 100% { transform: translateX(0); }
+  26%, 44% { transform: translate(calc(var(--eco-distance) * .55),-3px); }
+  74%, 94% { transform: translate(calc(var(--eco-distance) * -.50),2px); }
+}
+@keyframes eco-swim-facing {
+  0%, 92%, 100% { scale: 1 1; }
+  42% { scale: -1 1; }
 }
 @keyframes eco-wade {
   0%, 100% { transform: translate(0,0) rotate(0); }
@@ -185,12 +190,10 @@ button.eco-creature {
   82% { transform: translate(calc(var(--eco-distance) * -.23),2px) rotate(-5deg); }
 }
 @keyframes eco-highlight-swim {
-  0%, 100% { transform: translate(0,0) scaleX(1); }
-  26% { transform: translate(calc(var(--eco-distance) * .44),-7px) rotate(-8deg) scaleX(1); }
-  40% { transform: translate(calc(var(--eco-distance) * .60),-2px) rotate(7deg) scaleX(1); }
-  45% { transform: translate(calc(var(--eco-distance) * .60),-2px) scaleX(-1); }
-  77%, 89% { transform: translate(calc(var(--eco-distance) * -.44),3px) scaleX(-1); }
-  94% { transform: translate(calc(var(--eco-distance) * -.44),3px) scaleX(1); }
+  0%, 100% { transform: translate(0,0); }
+  26% { transform: translate(calc(var(--eco-distance) * .44),-7px) rotate(-8deg); }
+  40%, 45% { transform: translate(calc(var(--eco-distance) * .60),-2px) rotate(7deg); }
+  77%, 94% { transform: translate(calc(var(--eco-distance) * -.44),3px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .eco-world .eco-creature img, .eco-detail .eco-detail-art img { animation: none; }

@@ -1,4 +1,4 @@
-import type { ProblemSet } from './problems'
+import { problemCounts, type ProblemStructure } from './problems'
 import { learningRecords, type RaceSession } from './race'
 import { DIFFICULTIES, TIME_RECOMMENDATION_POLICY as policy, type Difficulty } from './settings'
 
@@ -16,15 +16,16 @@ export type TimeSelection =
   | { source: 'recommended'; recommendation: TimeRecommendation }
   | { source: 'manual'; recommendation?: TimeRecommendation }
 
-function weight(set: ProblemSet) {
-  return set.questions.reduce((total, question) => total + policy.weights[question.difficulty], 0)
+function weight(set: ProblemStructure) {
+  const counts = problemCounts(set)
+  return DIFFICULTIES.reduce((total, level) => total + counts[level] * policy.weights[level], 0)
 }
 
 export function roundRecommendedSeconds(rawSeconds: number) {
   return Math.max(policy.minimumSeconds, Math.ceil(rawSeconds / policy.roundUpSeconds) * policy.roundUpSeconds)
 }
 
-export function recommendTime(set: ProblemSet, sessions: readonly RaceSession[]): TimeRecommendation | undefined {
+export function recommendTime(set: ProblemStructure, sessions: readonly RaceSession[]): TimeRecommendation | undefined {
   const recent = [...learningRecords(set.subject, sessions).values()]
     .sort((a, b) => b.finishedAt! - a.finishedAt! || a.id.localeCompare(b.id))
     .slice(0, policy.maximumSamples)
@@ -36,7 +37,8 @@ export function recommendTime(set: ProblemSet, sessions: readonly RaceSession[])
   const rawSeconds = median * targetWeight
   const seconds = roundRecommendedSeconds(rawSeconds)
   if (!Number.isSafeInteger(seconds)) return
-  const observed = new Set(recent.flatMap(race => race.plan.problemSet.questions.map(question => question.difficulty)))
-  const missingDifficulties = DIFFICULTIES.filter(level => !observed.has(level) && set.questions.some(question => question.difficulty === level))
+  const samplesByDifficulty = recent.map(race => problemCounts(race.plan.problemSet))
+  const counts = problemCounts(set)
+  const missingDifficulties = DIFFICULTIES.filter(level => counts[level] > 0 && samplesByDifficulty.every(sample => sample[level] === 0))
   return { version: policy.version, sampleCount: recent.length, rawSeconds, seconds, missingDifficulties }
 }

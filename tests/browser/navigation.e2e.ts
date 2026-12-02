@@ -5,7 +5,7 @@ const sample = await readFile(new URL('../../examples/algebra.json', import.meta
 const backup = new URL('../fixtures/stage1-algebra-backup.json', import.meta.url)
 
 const backButton = (page: Page) => page.getByRole('button', { name: '뒤로', exact: true })
-const registerButton = (page: Page) => page.getByRole('button', { name: '새 문제 세트' })
+const registerButton = (page: Page) => page.getByRole('button', { name: '분석 JSON 등록' })
 const simulationButton = (page: Page) => page.getByRole('button', { name: '경쟁자 시뮬레이션 확인' })
 const restoreButton = (page: Page) => page.getByRole('button', { name: '백업·복원' })
 

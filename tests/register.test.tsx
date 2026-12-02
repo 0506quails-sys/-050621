@@ -8,7 +8,7 @@ import type { Repository } from '../src/storage/repository'
 afterEach(cleanup)
 
 function start(source: string, add: Repository['add']) {
-  render(<Register repository={{ add, list: vi.fn(), backup: vi.fn() }} onSaved={vi.fn()} />)
+  render(<Register repository={{ add }} onSaved={vi.fn()} />)
   fireEvent.change(screen.getByLabelText('JSON 붙여넣기'), { target: { value: source } })
   fireEvent.click(screen.getByRole('button', { name: '입력 검증' }))
 }

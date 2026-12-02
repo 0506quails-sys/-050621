@@ -4,7 +4,7 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { sameStoredValue } from '../domain/backup'
 import { expectedSeconds, type ProblemSet } from '../domain/problems'
 import type { OpponentCandidate } from '../domain/candidates'
-import type { RaceSession } from '../domain/race'
+import { MAX_ROUND_MEMO_LENGTH, type RaceSession } from '../domain/race'
 import { buildPersonalization } from '../domain/personalization'
 import { recommendTime, type TimeSelection, type TimeSource } from '../domain/timeRecommendation'
 import { DIFFICULTIES, INITIAL_SETTINGS } from '../domain/settings'
@@ -14,12 +14,17 @@ type TimeFields = { minutes: string; seconds: string; source: TimeSource }
 
 export interface SimulationDraft extends TimeFields {
   candidateId?: string
+  roundMemo?: string
   dirty?: boolean
   savedTime?: TimeFields
 }
 
 export function timeFields(seconds: number, source: TimeSource): TimeFields {
   return { minutes: String(Math.floor(seconds / 60)), seconds: String(seconds % 60), source }
+}
+
+export function simulationDraftKey(id: string, revision?: number) {
+  return revision === undefined ? id : `manual:${revision}:${id}`
 }
 
 const manualTimeKey = (problemId: string) => `study-pace:manual-time:${problemId}`
@@ -66,28 +71,32 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
   activeRace: boolean
   onChange: (draft: SimulationDraft) => void
   onGenerate: (expected: number, source: TimeSelection['source']) => Promise<void>
-  onPrepare: (id: string, expected: number, source: TimeSource) => Promise<void>
+  onPrepare: (id: string, expected: number, source: TimeSource, roundMemo?: string) => Promise<void>
   onToggle: (enabled: boolean) => Promise<void>
   onResume: () => void
 }) {
   const [error, setError] = useState('')
-  const [lastSelection] = useState(() => readSelection(record.id))
-  const [manualTime] = useState(() => readManualTime(record.id))
+  const draftKey = simulationDraftKey(record.id, record.sourceType === 'manual' ? record.revision : undefined)
+  const [lastSelection] = useState(() => readSelection(draftKey))
+  const [manualTime] = useState(() => readManualTime(draftKey))
   const model = useMemo(() => buildPersonalization(record.subject, races ?? []), [record.subject, races])
   const recommendation = useMemo(() => races && recommendTime(record, races), [record, races])
   const selectedId = draft ? draft.candidateId : lastSelection
   const selected = candidates.find(candidate => candidate.id === selectedId)
   const plan = (selected ?? candidates[0])?.plan
-  const defaultTime = plan && sameStoredValue(record, plan.problemSet)
-    ? timeFields(plan.expectedSeconds, plan.timeSelection?.source ?? 'unknown')
-    : recommendation ? timeFields(recommendation.seconds, 'recommended') : timeFields(record.defaultExpectedSeconds, 'manual')
+  let defaultTime = timeFields(record.defaultExpectedSeconds, record.sourceType === 'manual' ? record.timeSource.mode : 'manual')
+  if (plan && sameStoredValue(record, plan.problemSet)) {
+    defaultTime = timeFields(plan.expectedSeconds, plan.timeSelection?.source ?? 'unknown')
+  } else if (record.sourceType !== 'manual' && recommendation) {
+    defaultTime = timeFields(recommendation.seconds, 'recommended')
+  }
   const input: SimulationDraft = draft ?? { ...(manualTime ?? defaultTime), candidateId: selected?.id }
 
   function changeTime(next: TimeFields) {
     setError('')
     const saved = input.savedTime ?? defaultTime
-    rememberManualTime(record.id, next.source === 'manual' ? next : undefined)
-    onChange({ ...input, ...next, dirty: next.minutes !== saved.minutes || next.seconds !== saved.seconds || next.source !== saved.source })
+    rememberManualTime(draftKey, next.source === 'manual' ? next : undefined)
+    onChange({ ...input, ...next, dirty: !!input.roundMemo?.trim() || next.minutes !== saved.minutes || next.seconds !== saved.seconds || next.source !== saved.source })
   }
   const changed = plan && (Number(input.minutes) !== Math.floor(plan.expectedSeconds / 60) ||
     Number(input.seconds) !== plan.expectedSeconds % 60 || input.source !== (plan.timeSelection?.source ?? 'unknown') ||
@@ -154,6 +163,16 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
         <label>초<input inputMode="numeric" value={input.seconds} disabled={disabled || generating}
           onChange={event => changeTime({ minutes: input.minutes, seconds: event.target.value, source: 'manual' })} /></label>
       </div>
+      {record.sourceType === 'manual' && <div className="round-memo">
+        <label>회차·범위 메모 (선택)<input value={input.roundMemo ?? ''} maxLength={MAX_ROUND_MEMO_LENGTH}
+          disabled={disabled || generating} placeholder="예: 3회차 · 20~30쪽"
+          onChange={event => {
+            const memo = event.target.value
+            const saved = input.savedTime ?? defaultTime
+            onChange({ ...input, roundMemo: memo, dirty: !!memo.trim() ||
+              input.minutes !== saved.minutes || input.seconds !== saved.seconds || input.source !== saved.source })
+          }} /></label>
+      </div>}
       <div className="actions">
         {recommendation && <button type="button" disabled={disabled || generating}
           onClick={() => changeTime(timeFields(recommendation.seconds, 'recommended'))}>추천 시간 다시 적용</button>}
@@ -178,7 +197,7 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
                 <label className="restore-check">
                   <input type="radio" name="opponent" aria-label={`${name} 선택`} checked={checked}
                     onChange={() => {
-                      rememberSelection(record.id, candidate.id)
+                      rememberSelection(draftKey, candidate.id)
                       onChange({ ...input, candidateId: candidate.id })
                     }} />
                   <span>{checked ? '선택됨' : '선택'}</span>
@@ -193,7 +212,7 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
       {changed && <p className="warning" role="status">이전 입력 기준의 후보입니다. 문제, 예상 시간 또는 입력 방식이 바뀌면 후보를 다시 생성하세요.</p>}
       {activeRace ? <button type="button" disabled={disabled} onClick={onResume}>경쟁 이어하기</button> :
         <button type="button" className="primary" disabled={disabled || generating || changed || !selected}
-          onClick={() => void attempt(() => onPrepare(selected!.id, expectedSeconds(input.minutes, input.seconds), input.source))}>
+          onClick={() => void attempt(() => onPrepare(selected!.id, expectedSeconds(input.minutes, input.seconds), input.source, input.roundMemo))}>
           이 상대와 경쟁 준비
         </button>}
     </section>}

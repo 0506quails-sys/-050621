@@ -1,6 +1,7 @@
-import type { ProblemSet } from '../domain/problems'
+import { MANUAL_PROBLEM_RECORD_VERSION, validProblemCounts, type ProblemSet } from '../domain/problems'
 import { DIFFICULTIES, INITIAL_SETTINGS, INPUT_VERSION, PROBLEM_RECORD_VERSION, SETTINGS_ID,
-  SETTINGS_RECORD_VERSION, type AppSettings } from '../domain/settings'
+  SETTINGS_RECORD_VERSION, TIME_RECOMMENDATION_POLICY as recommendationPolicy, type AppSettings } from '../domain/settings'
+import { roundRecommendedSeconds, type TimeRecommendation } from '../domain/timeRecommendation'
 import { isObject, normalizeInput } from './input'
 
 export function isUtc(value: unknown): value is string {
@@ -18,18 +19,40 @@ function onlyKeys(value: Record<string, unknown>, keys: readonly string[]) {
 
 export function validProblem(value: unknown): value is ProblemSet {
   if (!isObject(value) || typeof value.id !== 'string' || !value.id.trim() ||
-    !onlyKeys(value, ['id', 'recordVersion', 'title', 'subject', 'questions',
-      'defaultExpectedSeconds', 'createdAt', 'updatedAt']) ||
-    value.recordVersion !== PROBLEM_RECORD_VERSION ||
     typeof value.defaultExpectedSeconds !== 'number' ||
     !Number.isSafeInteger(value.defaultExpectedSeconds) || value.defaultExpectedSeconds <= 0 ||
     !isUtc(value.createdAt) || !isUtc(value.updatedAt) || Date.parse(value.updatedAt) < Date.parse(value.createdAt)) return false
+  const common = ['id', 'recordVersion', 'title', 'subject', 'sourceType', 'defaultExpectedSeconds', 'createdAt', 'updatedAt']
+  if (value.sourceType === 'manual') {
+    const { counts, timeSource, revision } = value
+    return value.recordVersion === MANUAL_PROBLEM_RECORD_VERSION &&
+      onlyKeys(value, [...common, 'counts', 'revision', 'archived', 'timeSource']) &&
+      [value.title, value.subject].every(text => typeof text === 'string' && text.length > 0 && text === text.trim()) &&
+      typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 1 && typeof value.archived === 'boolean' &&
+      validProblemCounts(counts) &&
+      isObject(timeSource) && (timeSource.mode === 'manual' && onlyKeys(timeSource, ['mode']) ||
+        timeSource.mode === 'recommended' && onlyKeys(timeSource, ['mode', 'recommendation']) &&
+          validTimeRecommendation(timeSource.recommendation) && timeSource.recommendation.seconds === value.defaultExpectedSeconds)
+  }
+  if (value.sourceType !== undefined && value.sourceType !== 'analyzed' || value.recordVersion !== PROBLEM_RECORD_VERSION ||
+      !onlyKeys(value, [...common, 'questions'])) return false
   const { data, warnings } = normalizeInput({ schemaVersion: INPUT_VERSION, title: value.title,
     subject: value.subject, questions: value.questions })
   return Boolean(data && warnings.length === 0 && data.title === value.title && data.subject === value.subject &&
     Array.isArray(value.questions) && value.questions.every((question, index) =>
       isObject(question) && question.number === data.questions[index].number && Array.isArray(question.concepts) &&
       (!Object.hasOwn(question, 'estimatedSeconds') || typeof question.estimatedSeconds === 'number')))
+}
+
+export function validTimeRecommendation(value: unknown): value is TimeRecommendation {
+  return isObject(value) && onlyKeys(value, ['version', 'sampleCount', 'rawSeconds', 'seconds', 'missingDifficulties']) &&
+    value.version === recommendationPolicy.version &&
+    typeof value.sampleCount === 'number' && Number.isSafeInteger(value.sampleCount) &&
+    value.sampleCount >= recommendationPolicy.minimumSamples && value.sampleCount <= recommendationPolicy.maximumSamples &&
+    typeof value.rawSeconds === 'number' && Number.isFinite(value.rawSeconds) && value.rawSeconds >= 0 &&
+    Number.isSafeInteger(value.seconds) && value.seconds === roundRecommendedSeconds(value.rawSeconds) &&
+    Array.isArray(value.missingDifficulties) && value.missingDifficulties.every(level => DIFFICULTIES.includes(level)) &&
+    new Set(value.missingDifficulties).size === value.missingDifficulties.length
 }
 
 export function validSettings(value: unknown): value is AppSettings {

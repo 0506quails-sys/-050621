@@ -6,7 +6,7 @@ import { ProblemInfo, QuestionTable } from './Problems'
 import { sampleJson } from './sample'
 
 export function Register({ repository, onSaved, beginWrite, endWrite, onDirtyChange }: {
-  repository: Repository; onSaved: (record: ProblemSet) => void; beginWrite?: () => boolean; endWrite?: () => void; onDirtyChange?: (dirty: boolean) => void
+  repository: Pick<Repository, 'add'>; onSaved: (record: ProblemSet) => void; beginWrite?: () => boolean; endWrite?: () => void; onDirtyChange?: (dirty: boolean) => void
 }) {
   const [source, setSource] = useState('')
   const [result, setResult] = useState<ReturnType<typeof parseInput>>()

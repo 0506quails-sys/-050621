@@ -27,7 +27,7 @@ function purchase(page: Page, species = bird) {
 async function seedFourWins(page: Page) {
   await page.clock.install({ time: new Date('2030-01-01T00:00:00Z') })
   await page.clock.pauseAt(new Date('2030-01-01T00:01:00Z'))
-  await button(page, '새 문제 세트').tap()
+  await button(page, '분석 JSON 등록').tap()
   await page.getByLabel('JSON 붙여넣기').fill(sample)
   await button(page, '입력 검증').tap()
   await page.getByRole('textbox', { name: '분', exact: true }).fill('0')
@@ -79,6 +79,15 @@ function formerCatalogForest(raw: Buffer) {
   snapshot.appVersion = '0.10.0'
   snapshot.backupFormatVersion = 6
   snapshot.databaseSchemaVersion = 6
+  const sets = [
+    ...snapshot.data.problemSets,
+    ...(snapshot.data.raceSessions ?? []).map(race => race.plan.problemSet),
+    ...(snapshot.data.opponentCandidates ?? []).map(candidate => candidate.plan.problemSet),
+  ]
+  for (const set of sets) {
+    if (set.sourceType === 'manual') throw new Error('Expected an analyzed set in this legacy fixture')
+    delete set.sourceType
+  }
 
   const template = snapshot.data.creatures![0]
   const debit = snapshot.data.rewards!.find(record => record.kind === 'creature')!

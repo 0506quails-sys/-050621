@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { RestorePlan } from '../domain/backup'
-import type { ProblemSet, Question } from '../domain/problems'
+import { problemCount, problemCounts, type ProblemSet, type Question } from '../domain/problems'
 import { sameStoredValue } from '../domain/backup'
+import { DIFFICULTIES } from '../domain/settings'
 import { formatDuration } from './presentation'
 
 export function localTime(iso: string) {
@@ -14,7 +15,12 @@ function SetSummary({ label, record }: { label: string; record: ProblemSet }) {
     <dl>
       <dt>제목</dt><dd>{record.title}</dd>
       <dt>과목</dt><dd>{record.subject}</dd>
-      <dt>문제 수</dt><dd>{record.questions.length}개</dd>
+      <dt>유형</dt><dd>{record.sourceType === 'manual' ? '저장 세트' : '분석 세트'}</dd>
+      <dt>문제 수</dt><dd>{problemCount(record)}개</dd>
+      {record.sourceType === 'manual' && <>
+        <dt>난이도 구성</dt><dd>{DIFFICULTIES.map(level => `${level} ${record.counts[level]}개`).join(' · ')}</dd>
+        <dt>상태</dt><dd>{record.archived ? '보관됨' : '사용 중'}</dd>
+      </>}
       <dt>예상 시간</dt><dd>{formatDuration(record.defaultExpectedSeconds)}</dd>
       <dt>생성 시각</dt><dd><time dateTime={record.createdAt} title={record.createdAt}>{localTime(record.createdAt)}</time></dd>
       <dt>수정 시각</dt><dd><time dateTime={record.updatedAt} title={record.updatedAt}>{localTime(record.updatedAt)}</time></dd>
@@ -36,10 +42,13 @@ export function RestoreConflict({ item, replace, onChange, disabled }: {
 }) {
   const [showQuestions, setShowQuestions] = useState(false)
   const { current, incoming } = item
-  const currentNumbers = current.questions.map(question => question.number)
-  const incomingNumbers = incoming.questions.map(question => question.number)
-  const currentByNumber = new Map(current.questions.map(question => [question.number, question]))
-  const incomingByNumber = new Map(incoming.questions.map(question => [question.number, question]))
+  const bothAnalyzed = current.sourceType !== 'manual' && incoming.sourceType !== 'manual'
+  const currentQuestions = bothAnalyzed ? current.questions : []
+  const incomingQuestions = bothAnalyzed ? incoming.questions : []
+  const currentNumbers = currentQuestions.map(question => question.number)
+  const incomingNumbers = incomingQuestions.map(question => question.number)
+  const currentByNumber = new Map(currentQuestions.map(question => [question.number, question]))
+  const incomingByNumber = new Map(incomingQuestions.map(question => [question.number, question]))
   const changedNumbers = [...new Set([...currentNumbers, ...incomingNumbers])].filter(number =>
     !sameStoredValue(currentByNumber.get(number), incomingByNumber.get(number)))
   const orderChanged = !sameStoredValue(
@@ -49,6 +58,10 @@ export function RestoreConflict({ item, replace, onChange, disabled }: {
   const differences = [
     current.title !== incoming.title && '제목',
     current.subject !== incoming.subject && '과목',
+    (current.sourceType === 'manual') !== (incoming.sourceType === 'manual') && '세트 유형',
+    !sameStoredValue(problemCounts(current), problemCounts(incoming)) && '난이도 구성',
+    current.sourceType === 'manual' && incoming.sourceType === 'manual' && current.archived !== incoming.archived && '보관 상태',
+    current.sourceType === 'manual' && incoming.sourceType === 'manual' && !sameStoredValue(current.timeSource, incoming.timeSource) && '시간 출처',
     current.defaultExpectedSeconds !== incoming.defaultExpectedSeconds && '예상 시간',
     changedNumbers.length > 0 && `문항 ${changedNumbers.length}개`,
     orderChanged && '문항 순서',
@@ -57,7 +70,7 @@ export function RestoreConflict({ item, replace, onChange, disabled }: {
 
   return <section className="restore-conflict">
     <h3>{current.title}</h3>
-    <p>차이 · {differences.join(', ')}</p>
+    <p>차이 · {differences.length ? differences.join(', ') : '저장 정보'}</p>
     <div className="restore-compare">
       <SetSummary label="현재 내용" record={current} />
       <SetSummary label="백업 내용" record={incoming} />

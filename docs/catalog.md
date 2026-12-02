@@ -4,6 +4,8 @@
 
 [60종 한눈에 보기](screenshots/catalog-all.jpg) · [태블릿 풍경](screenshots/catalog-ecosystem.jpg) · [태블릿 상점](screenshots/catalog-shop.jpg) · [상세 미리보기](screenshots/catalog-detail.jpg)
 
+[접합부를 수정한 11종 비교](screenshots/creature-joins.jpg) · [동작·방향·크기 확인](screenshots/creature-motion.jpg). 그림의 윤곽과 겹치는 순서를 조정하고 일부 수중 생물의 방향 전환에서 폭이 줄어들던 동작을 수정했다. 종별로 같은 자산을 풍경·상점·도감에 사용한다.
+
 ## 그림 출처
 
 생물 SVG는 이 앱을 위해 제작한 원본 벡터다. 숲·해안·바다의 풍경은 이전 생태계 기능에서 앱 전용으로 생성한 일러스트를 사용한다. 그림은 빌드에 로컬 파일로 포함된다.

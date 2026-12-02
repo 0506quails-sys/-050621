@@ -12,12 +12,13 @@ import { RewardGoal, Rewards } from './features/Rewards'
 import { RaceRecord, RaceView, raceLabels } from './features/Race'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { ProblemSet } from './domain/problems'
+import type { ManualProblemInput, ManualProblemSet, ProblemSet, ProblemTimeSource } from './domain/problems'
 import { createRepository, storageMessage } from './storage/repository'
-import { Counts, ProblemInfo, QuestionTable } from './features/Problems'
+import { ProblemInfo, QuestionTable } from './features/Problems'
+import { ManualSetActions, ManualSetEditor, StudySets } from './features/ManualSets'
 import { Register } from './features/Register'
 import { Restore } from './features/Restore'
-import { rememberManualTime, rememberSelection, Simulation, timeFields, type SimulationDraft } from './features/Simulation'
+import { rememberManualTime, rememberSelection, Simulation, simulationDraftKey, timeFields, type SimulationDraft } from './features/Simulation'
 import { useNavigation, type Route } from './navigation'
 import { PwaPanel } from './pwa/PwaPanel'
 import { applyWorker, startApp } from './pwa/lifecycle'
@@ -36,6 +37,8 @@ function App() {
   const startCandidateRequest = useRef(candidateRequests())
   const [generating, setGenerating] = useState(false)
   const [registerDirty, setRegisterDirty] = useState(false)
+  const [manualCreateDirty, setManualCreateDirty] = useState(false)
+  const [manualEditDirty, setManualEditDirty] = useState(false)
   const [restoreDirty, setRestoreDirty] = useState(false)
   const [goalDirty, setGoalDirty] = useState(false)
   const [goals, setGoals] = useState<GoalData>()
@@ -164,15 +167,21 @@ function App() {
 
   useEffect(() => {
     let active = true
-    repository.list().then(data => {
-      if (!active) return
-      setRecords(data)
-      setListError('')
-    }).catch(error => {
-      if (active) setListError(storageMessage(error))
-    })
-    return () => { active = false }
-  }, [reload])
+    let latest = 0
+    function refresh() {
+      const request = ++latest
+      repository.list().then(data => {
+        if (!active || request !== latest) return
+        setRecords(data)
+        setListError('')
+      }).catch(error => {
+        if (active && request === latest) setListError(storageMessage(error))
+      })
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => { active = false; window.removeEventListener('focus', refresh) }
+  }, [page, reload])
 
   useEffect(() => {
     let current = true
@@ -211,20 +220,22 @@ function App() {
     return () => { live = false; window.removeEventListener('focus', refresh) }
   }, [page, reload])
 
-  async function generateCandidates(id: string, expected: number, source: TimeSelection['source']) {
+  async function generateCandidates(id: string, expected: number, source: TimeSelection['source'], templateRevision?: number) {
     if (writePending.current || updatePending.current) return
     const isLatest = startCandidateRequest.current(id)
     candidateGeneration.current++
     pendingCandidates.current++
     setGenerating(true)
     try {
-      const generated = await repository.generateCandidates(id, expected, source)
+      const generated = await repository.generateCandidates(id, expected, source, templateRevision)
       if (!isLatest() || generated.length === 0) return
-      rememberSelection(id)
+      const draftKey = simulationDraftKey(id, templateRevision)
+      rememberSelection(draftKey)
       setCandidates(previous => [...generated, ...(previous ?? []).filter(item => item.plan.problemSet.id !== id)])
-      rememberManualTime(id)
+      rememberManualTime(draftKey)
       const savedTime = timeFields(expected, source)
-      setDrafts(previous => new Map(previous).set(id, { ...savedTime, savedTime }))
+      setDrafts(previous => new Map(previous).set(draftKey, { ...savedTime, savedTime, roundMemo: previous.get(draftKey)?.roundMemo,
+        dirty: Boolean(previous.get(draftKey)?.roundMemo?.trim()) }))
     } catch (error) {
       if (isLatest()) throw error
     } finally {
@@ -250,11 +261,18 @@ function App() {
     })
   }
 
-  async function prepareRace(candidate: string, id: string, expected: number, source: TimeSource) {
+  async function prepareRace(candidate: string, id: string, expected: number, source: TimeSource, roundMemo?: string) {
     if (!beginWrite()) return
     try {
-      const race = await repository.prepareRace(candidate, id, expected, source)
+      const race = await repository.prepareRace(candidate, id, expected, source, roundMemo)
       onRaceChanged(race)
+      if (roundMemo) setDrafts(previous => {
+        const snapshot = race.plan.problemSet
+        const key = simulationDraftKey(id, snapshot.sourceType === 'manual' ? snapshot.revision : undefined)
+        const draft = previous.get(key)
+        if (!draft || draft.roundMemo !== roundMemo) return previous
+        return new Map(previous).set(key, { ...draft, roundMemo: undefined, dirty: false })
+      })
       const current = navigation.current.current
       if (current.kind === 'simulation' && current.id === id) navigation.show({ kind: 'race', id: race.id })
     } catch (error) {
@@ -296,13 +314,40 @@ function App() {
 
   const goHome = () => navigate({ kind: 'home' })
 
-  const problemPage = page.kind === 'detail' || page.kind === 'simulation'
+  async function mutateManual(operation: () => Promise<ManualProblemSet>) {
+    if (!beginWrite()) throw new Error('저장 작업이 끝난 뒤 다시 시도하세요.')
+    try {
+      const saved = await operation()
+      setRecords(previous => previous && [saved, ...previous.filter(item => item.id !== saved.id)])
+      return saved
+    } finally {
+      setReload(count => count + 1)
+      endWrite()
+    }
+  }
+
+  async function saveManual(input: ManualProblemInput, time: number, source: ProblemTimeSource, original?: ManualProblemSet) {
+    const saved = await mutateManual(() => original
+      ? repository.updateManual(original.id, original.revision, input, time, source)
+      : repository.addManual(input, time, source))
+    const current = navigation.current.current
+    if (current.kind === 'manual' || (current.kind === 'manual-edit' && current.id === saved.id)) {
+      const destination = { kind: 'detail', id: saved.id } as const
+      navigation.show(destination, true)
+      setFeedback({ route: destination, text: '저장 세트를 저장했습니다.' })
+    }
+  }
+
+  const problemPage = page.kind === 'detail' || page.kind === 'simulation' || page.kind === 'manual-edit'
   const record = problemPage ? records?.find(item => item.id === page.id) : undefined
+  const draftKey = record ? simulationDraftKey(record.id, record.sourceType === 'manual' ? record.revision : undefined) : ''
   const activeRace = races?.find(race => isActive(race.status))
   const viewedRace = page.kind === 'race' ? races?.find(item => item.id === page.id) : undefined
   const mountedRace = activeRace ?? viewedRace
   const blockUpdate = !records || !races || Boolean(listError || raceError || activeRace)
-    || writing || generating || exporting || registerDirty || restoreDirty || rewardDirty || goalDirty || ecosystemDirty || Array.from(drafts.values()).some(draft => draft.dirty)
+    || writing || generating || exporting || registerDirty || manualCreateDirty || manualEditDirty || restoreDirty || rewardDirty || goalDirty || ecosystemDirty
+    || records.some(set => (set.sourceType !== 'manual' || !set.archived) &&
+      drafts.get(simulationDraftKey(set.id, set.sourceType === 'manual' ? set.revision : undefined))?.dirty)
 
   async function update(worker: ServiceWorker) {
     if (blockUpdate || updatePending.current || writePending.current || pendingCandidates.current || exportLock.current) return
@@ -412,20 +457,15 @@ function App() {
             <button type="button" disabled={exporting} onClick={download}>{exporting ? '내보내는 중…' : '백업 내보내기'}</button>
             <button type="button" disabled={writing || !records || Boolean(listError)} onClick={() => navigate({ kind: 'restore' })}>백업·복원</button>
             <button type="button" disabled={writing} onClick={() => navigate({ kind: 'history' })}>경쟁 기록</button>
-            <button type="button" className="primary" disabled={writing} onClick={() => navigate({ kind: 'register' })}>새 문제 세트</button>
           </div>
         </div>
         {listError ? <div className="panel"><p className="error" role="alert">{listError}</p>
           <button onClick={() => { setListError(''); setRecords(undefined); setReload(count => count + 1) }}>목록 다시 불러오기</button></div> :
           !records ? <p role="status">문제 세트를 불러오는 중…</p> :
-          records.length === 0 ? <section className="panel empty"><div className="empty-icon" aria-hidden="true">▤</div>
-            <h2>아직 등록한 문제 세트가 없어요</h2><p>GPT에서 받은 JSON을 붙여넣거나 파일로 선택해 첫 문제 세트를 등록하세요.</p></section> :
-          <ul className="cards">{records.map(record => <li className="panel card" key={record.id}>
-            <p className="subject">{record.subject}</p><h2><button className="plain" type="button"
-              disabled={writing} onClick={() => navigate({ kind: 'detail', id: record.id })}>{record.title}</button></h2>
-            <Counts questions={record.questions} />
-            <p className="expected"><strong>기본 예상 시간</strong> {formatDuration(record.defaultExpectedSeconds)}</p>
-          </li>)}</ul>}
+          <StudySets records={records} writing={writing}
+            onDetail={record => navigate({ kind: 'detail', id: record.id })}
+            onPrepare={record => navigate({ kind: 'simulation', id: record.id })}
+            onCreate={() => navigate({ kind: 'manual' })} onRegister={() => navigate({ kind: 'register' })} />}
       </>}
       {page.kind === 'ecosystem' && <Ecosystem data={creatures} balance={rewardError ? undefined : rewards?.balance}
         writing={writing} error={ecosystemError || rewardError} onBuy={buyCreature} onPlace={placeCreature}
@@ -463,6 +503,15 @@ function App() {
           }
         }} />
       </div>
+      <div hidden={page.kind !== 'manual'}>
+        <ManualSetEditor races={raceError ? undefined : races} writing={writing} visible={page.kind === 'manual'}
+          onDirty={setManualCreateDirty} onCancel={() => navigation.back()} onSave={saveManual} />
+      </div>
+      {page.kind === 'manual-edit' && record?.sourceType === 'manual' && <ManualSetEditor key={record.id}
+        current={record} races={raceError ? undefined : races} writing={writing} visible
+        onDirty={setManualEditDirty} onCancel={() => navigation.back()} onSave={saveManual} />}
+      {page.kind === 'manual-edit' && record && record.sourceType !== 'manual' &&
+        <p role="alert">직접 만든 저장 세트만 수정할 수 있어요.</p>}
       {(problemPage && !record) && <p role={listError || records ? 'alert' : 'status'}>
         {listError || (records ? '문제 세트를 찾을 수 없습니다. 목록에서 다시 선택하세요.' : '문제 세트를 불러오는 중…')}
       </p>}
@@ -472,24 +521,37 @@ function App() {
           <p className="muted">등록일 <time dateTime={record.createdAt}>
             {new Date(record.createdAt).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })}
           </time></p>
-          <button type="button" disabled={writing} onClick={() => navigate({ kind: 'simulation', id: record.id })}>
-            경쟁자 시뮬레이션 확인
-          </button>
+          {(record.sourceType !== 'manual' || !record.archived) &&
+            <button type="button" disabled={writing} onClick={() => navigate({ kind: 'simulation', id: record.id })}>
+              경쟁자 시뮬레이션 확인
+            </button>}
           {activeRace && <button type="button" disabled={writing} className="primary"
             onClick={() => navigate({ kind: 'race', id: activeRace.id })}>경쟁 이어하기</button>}
-          <QuestionTable questions={record.questions} />
+          {record.sourceType === 'manual' ? <ManualSetActions key={record.id} record={record} writing={writing}
+            onEdit={() => navigate({ kind: 'manual-edit', id: record.id })}
+            onDuplicate={async () => {
+              const copied = await mutateManual(() => repository.duplicateManual(record.id, record.revision))
+              const current = navigation.current.current
+              if (current.kind === 'detail' && current.id === record.id) {
+                navigate({ kind: 'detail', id: copied.id })
+              }
+            }}
+            onArchive={async () => { await mutateManual(() => repository.archiveManual(record.id, record.revision)) }} /> :
+            <QuestionTable questions={record.questions} />}
         </section>
       </>}
       {page.kind === 'simulation' && (candidateError || raceError) &&
         <p role="alert" className="error">{candidateError || raceError}</p>}
-      {page.kind === 'simulation' && record && <Simulation key={record.id} record={record} draft={drafts.get(record.id)}
+      {page.kind === 'simulation' && record?.sourceType === 'manual' && record.archived &&
+        <p role="status">보관된 저장 세트는 새 경쟁을 준비할 수 없어요.</p>}
+      {page.kind === 'simulation' && record && !(record.sourceType === 'manual' && record.archived) && <Simulation key={draftKey} record={record} draft={drafts.get(draftKey)}
         opponentName={opponentName} candidates={candidates?.filter(item => item.plan.problemSet.id === record.id) ?? []}
         races={raceError ? undefined : races} enabled={personalization ?? true}
         disabled={writing || !races || !candidates || personalization === undefined || Boolean(candidateError || raceError)}
         activeRace={Boolean(activeRace)} generating={generating}
-        onChange={draft => setDrafts(previous => new Map(previous).set(record.id, draft))}
-        onGenerate={(expected, source) => generateCandidates(record.id, expected, source)}
-        onPrepare={(id, expected, source) => prepareRace(id, record.id, expected, source)}
+        onChange={draft => setDrafts(previous => new Map(previous).set(draftKey, draft))}
+        onGenerate={(expected, source) => generateCandidates(record.id, expected, source, record.sourceType === 'manual' ? record.revision : undefined)}
+        onPrepare={(id, expected, source, roundMemo) => prepareRace(id, record.id, expected, source, roundMemo)}
         onToggle={togglePersonalization}
         onResume={() => { if (activeRace) navigate({ kind: 'race', id: activeRace.id }) }} />}
       {page.kind === 'history' && <>
@@ -500,6 +562,7 @@ function App() {
           <ul className="cards">{races.filter(race => !isActive(race.status)).map(race => <li className="panel card" key={race.id}>
             <h2><button type="button" className="plain" disabled={writing}
               onClick={() => navigate({ kind: 'race', id: race.id })}>{race.plan.problemSet.title}</button></h2>
+            {race.roundMemo && <p className="muted">회차·범위 메모 · {race.roundMemo}</p>}
             <p>{opponentName(raceNameKey(race))} · <span className={`race-outcome ${race.result?.outcome ?? 'cancelled'}`}>
               {outcomeLabels[race.result?.outcome ?? 'cancelled']}
             </span></p>

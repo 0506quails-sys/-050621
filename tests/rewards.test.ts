@@ -1,7 +1,7 @@
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { expect, test, vi } from 'vitest'
 import { transitionRace, type RaceSession } from '../src/domain/race'
-import type { ProblemSet } from '../src/domain/problems'
+import type { AnalyzedProblemSet } from '../src/domain/problems'
 import type { AppSettings } from '../src/domain/settings'
 import { simulateOpponent } from '../src/domain/simulation'
 import type { RewardExchange, RewardQuote } from '../src/domain/rewards'
@@ -9,7 +9,7 @@ import { createRepository, DB_NAME } from '../src/storage/repository'
 import { validateBackup } from '../src/validation/backup'
 import fixture from './fixtures/stage1-algebra-backup.json'
 
-const problem = fixture.data.problemSets[0] as ProblemSet
+const problem = fixture.data.problemSets[0] as AnalyzedProblemSet
 const settings = fixture.data.appSettings[0] as AppSettings
 const now = 1_800_000_000_000
 const keep = { replaceIds: new Set<string>(), applySettings: false }

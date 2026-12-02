@@ -1,0 +1,27 @@
+.study-group { margin-block: 1.6rem; }
+.study-group-heading { align-items: center; margin-bottom: .65rem; }
+.study-group-heading h2, .study-cards h3 { margin: 0; }
+.study-card-actions, .manual-detail-actions { margin-top: .75rem; }
+.study-card-actions button { min-width: 108px; }
+.manual-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.manual-form legend, .manual-form label { font-weight: 750; }
+.manual-form fieldset > label { display: block; margin-top: .55rem; }
+.manual-form input { display: block; min-height: 44px; margin-top: .25rem; }
+.manual-form input:not(.time-fields input), .manual-grading input {
+  font: inherit;
+  border: 1px solid #879d95;
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  width: 100%;
+  max-width: 28rem;
+  padding: .4rem .55rem;
+}
+.manual-form .manual-counts, .manual-form .manual-time { margin-top: 1rem; }
+.manual-count-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .6rem; max-width: 30rem; }
+.manual-count-grid input { min-width: 0; }
+.manual-grading label { font-weight: 750; }
+.manual-grading input { display: block; margin-top: .25rem; min-height: 44px; }
+.round-memo { margin-block: .8rem; max-width: 30rem; }
+.round-memo label { display: block; font-weight: 750; }
+.round-memo input { min-height: 44px; width: 100%; }

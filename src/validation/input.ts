@@ -1,8 +1,9 @@
 import { DIFFICULTIES, INPUT_VERSION, type Difficulty } from '../domain/settings'
-import type { ProblemInput, Question } from '../domain/problems'
+import { MAX_QUESTIONS, type ProblemInput, type Question } from '../domain/problems'
+
+export { MAX_QUESTIONS } from '../domain/problems'
 
 export const MAX_BYTES = 512 * 1024
-export const MAX_QUESTIONS = 500
 
 export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

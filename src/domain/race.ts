@@ -1,7 +1,11 @@
+import { DIFFICULTIES } from './settings'
+import type { DifficultyCounts } from './problems'
 import type { SimulationPlan } from './simulation'
 import type { AppSettings } from './settings'
 
 export const RACE_VERSION = 2
+export const MANUAL_RACE_VERSION = 3
+export const MAX_ROUND_MEMO_LENGTH = 120
 export const SCORE_VERSION = 1
 export const TIE_TOLERANCE = 1e-9
 export const CLOCK_CHECKPOINT_MS = 5_000
@@ -28,7 +32,7 @@ export interface RaceResult {
 
 export interface RaceSession {
   id: string
-  recordVersion: 1 | typeof RACE_VERSION
+  recordVersion: 1 | typeof RACE_VERSION | typeof MANUAL_RACE_VERSION
   candidateId?: string
   opponentPlanExposed?: boolean
   testRecord?: true
@@ -44,6 +48,10 @@ export interface RaceSession {
   opponentFastForwarded?: boolean
   draft: string
   wrong?: string[]
+  gradingMode?: 'difficulty-counts'
+  manualDraft?: Partial<DifficultyCounts>
+  manualWrong?: DifficultyCounts
+  roundMemo?: string
   finishedAt?: number
   scoreVersion: typeof SCORE_VERSION
   result?: RaceResult
@@ -54,13 +62,16 @@ export type RaceAction =
   | { type: 'start' | 'complete' | 'cancel' | 'observe' }
   | { type: 'draft'; text: string }
   | { type: 'grade'; text: string; allCorrect: boolean }
+  | { type: 'manual-draft'; counts: Partial<DifficultyCounts> }
+  | { type: 'manual-grade'; counts: DifficultyCounts }
 
 export function isActive(status: RaceStatus) {
   return status !== 'completed' && status !== 'cancelled'
 }
 
 export function learningRecords(subject: string, sessions: readonly RaceSession[]) {
-  const matches = sessions.filter(session => session.status === 'completed' && session.result && session.wrong &&
+  const matches = sessions.filter(session => session.status === 'completed' && session.result &&
+    (session.plan.problemSet.sourceType === 'manual' ? session.manualWrong !== undefined : session.wrong !== undefined) &&
     !session.testRecord && session.clock.events.length === 0 && session.plan.problemSet.subject === subject &&
     Number.isFinite(session.userElapsedSeconds) && session.userElapsedSeconds! >= 0)
   return new Map(matches.map(session => [session.id, session]))
@@ -115,6 +126,24 @@ export function parseWrong(text: string, plan: SimulationPlan) {
   return ids as string[]
 }
 
+export function validManualWrongCounts(value: unknown, caps: DifficultyCounts, final: true): value is DifficultyCounts
+export function validManualWrongCounts(value: unknown, caps: DifficultyCounts, final: false): value is Partial<DifficultyCounts>
+export function validManualWrongCounts(value: unknown, caps: DifficultyCounts, final: boolean) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const counts = value as Record<string, unknown>
+  const keys = Object.keys(counts)
+  return (!final || keys.length === DIFFICULTIES.length) && keys.every(key => {
+    const level = DIFFICULTIES.find(difficulty => difficulty === key)
+    const count = counts[key]
+    return level !== undefined && typeof count === 'number' &&
+      Number.isSafeInteger(count) && count >= 0 && count <= caps[level]
+  })
+}
+
+export function totalWrong(counts: DifficultyCounts) {
+  return DIFFICULTIES.reduce((sum, difficulty) => sum + counts[difficulty], 0)
+}
+
 export function transitionRace(session: RaceSession, action: RaceAction, now: number, signal?: ClockSignal): RaceSession {
   const { status } = session
   if (!isActive(status)) return session
@@ -146,16 +175,34 @@ export function transitionRace(session: RaceSession, action: RaceAction, now: nu
       break
     case 'draft':
       if (status !== 'grading') return session
+      if (session.plan.problemSet.sourceType === 'manual') throw new Error('난이도별 오답 개수를 입력하세요.')
       if (action.text.length > MAX_DRAFT_LENGTH) throw new Error('오답 입력이 너무 깁니다.')
       next.draft = action.text
       break
     case 'grade':
       if (status !== 'grading') return session
+      if (session.plan.problemSet.sourceType === 'manual') throw new Error('난이도별 오답 개수를 입력하세요.')
       next.wrong = parseWrong(action.text, session.plan)
       if (next.wrong.length === 0 && !action.allCorrect) throw new Error('오답이 없으면 전부 정답임을 확인하세요.')
       if (next.wrong.length > 0 && action.allCorrect) throw new Error('오답이 있으면 전부 정답 확인을 해제하세요.')
       next.draft = action.text
       break
+    case 'manual-draft':
+    case 'manual-grade': {
+      if (status !== 'grading') return session
+      const set = session.plan.problemSet
+      if (set.sourceType !== 'manual') throw new Error('오답 번호를 입력하세요.')
+      if (action.type === 'manual-grade') {
+        if (!validManualWrongCounts(action.counts, set.counts, true)) throw new Error('각 난이도의 오답 개수를 확인하세요.')
+        next.manualWrong = { ...action.counts }
+      } else if (!validManualWrongCounts(action.counts, set.counts, false)) {
+        throw new Error('오답 개수는 해당 난이도의 문제 수 이하의 정수여야 합니다.')
+      }
+      if (DIFFICULTIES.some(level => action.counts[level] !== session.manualDraft?.[level])) {
+        next.manualDraft = { ...action.counts }
+      }
+      break
+    }
     case 'cancel':
       next.status = 'cancelled'
       next.finishedAt = now
@@ -166,14 +213,14 @@ export function transitionRace(session: RaceSession, action: RaceAction, now: nu
     next.opponentFastForwarded = next.userElapsedSeconds! < next.plan.totalSeconds
   }
   // A restored pre-update race may already have been graded.
-  if (action.type === 'grade' || next.status === 'waiting') {
+  if (action.type === 'grade' || action.type === 'manual-grade' || next.status === 'waiting') {
     next.status = 'completed'
     next.finishedAt = now
-    next.result = scoreRace(next.userElapsedSeconds!, next.wrong!.length, next.plan)
+    next.result = scoreRace(next.userElapsedSeconds!, next.manualWrong ? totalWrong(next.manualWrong) : next.wrong!.length, next.plan)
     if (now > next.clock.observedAt) next.clock = { ...next.clock, observedAt: now }
     delete next.activeKey
   }
   if (next.status === status && next.clock === session.clock && next.draft === session.draft &&
-      next.opponentFastForwarded === session.opponentFastForwarded) return session
+      next.manualDraft === session.manualDraft && next.opponentFastForwarded === session.opponentFastForwarded) return session
   return { ...next, revision: session.revision + 1 }
 }

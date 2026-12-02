@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { candidateRequests } from '../src/domain/candidates'
-import type { ProblemSet } from '../src/domain/problems'
+import type { AnalyzedProblemSet } from '../src/domain/problems'
 import { buildPersonalization, fitTimeFactors } from '../src/domain/personalization'
 import { transitionRace, type RaceSession } from '../src/domain/race'
 import { DIFFICULTIES, type AppSettings } from '../src/domain/settings'
@@ -10,7 +10,7 @@ import { createRepository, DB_NAME } from '../src/storage/repository'
 import { validateBackup } from '../src/validation/backup'
 import fixture from './fixtures/stage1-algebra-backup.json'
 
-const set = fixture.data.problemSets[0] as ProblemSet
+const set = fixture.data.problemSets[0] as AnalyzedProblemSet
 const settings = fixture.data.appSettings[0] as AppSettings
 const origin = 1_800_000_000_000
 const keep = { replaceIds: new Set<string>(), applySettings: false }
@@ -105,7 +105,7 @@ test('candidate storage, guarded selection, immutable snapshots and deduplicated
   expect(await createRepository(db).personalizationEnabled()).toBe(false)
   const off = await repo.generateCandidates(sample.id, 60)
   expect(off[0].plan.personalization).toMatchObject({ enabled: false, model: { sampleCount: 1 } })
-  expect(off[0].plan.questions.map(q => q.baseSeconds)).toEqual(off[0].plan.problemSet.questions.map(q =>
+  expect(off[0].plan.questions.map(q => q.baseSeconds)).toEqual(sample.questions.map(q =>
     60 / 7 * ({ 하: 1, 중: 2, 상: 4 }[q.difficulty])))
   expect(await repo.race(ready.id)).toEqual(done)
   expect((await repo.candidates()).map(item => item.id).sort()).toEqual(off.map(item => item.id).sort())

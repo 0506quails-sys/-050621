@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest'
-import type { ProblemSet } from '../src/domain/problems'
+import type { AnalyzedProblemSet } from '../src/domain/problems'
 import { seededRandom } from '../src/domain/random'
 import { DIFFICULTIES, SIMULATION_SETTINGS } from '../src/domain/settings'
 import { simulateOpponent } from '../src/domain/simulation'
 import fixture from './fixtures/stage1-algebra-backup.json'
 
-const problemSet = fixture.data.problemSets[0] as ProblemSet
+const problemSet = fixture.data.problemSets[0] as AnalyzedProblemSet
 
 test('version 1 PRNG matches the fixed uint32 vector', () => {
   const next = seededRandom(1)

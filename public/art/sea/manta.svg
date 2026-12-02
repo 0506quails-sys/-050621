@@ -1,1 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 112"><defs><linearGradient id="body" x1="0" x2=".42" y2="1"><stop offset="0" stop-color="#8caebf"/><stop offset="0.5" stop-color="#5d7790"/><stop offset="1" stop-color="#34465e"/></linearGradient></defs><path d="M63 70c-13 7-20 9-32 8C18 77 8 84 6 88" fill="none" stroke="#496782" stroke-width="3.6" opacity="1" stroke-linecap="round" stroke-linejoin="round"/><path fill="url(#body)" stroke="#445d78" stroke-width="1.5" stroke-linejoin="round" d="M26 35c15 0 28 8 40 10C80 44 109 19 129 9c3 24-11 42-15 52L139 62c-3 15-13 29-35 35-18 4-27-1-42-15-15-11-30-15-38-28-4-6-2-14 2-19z"/><path fill="#b9c9ce" d="M85 41c16-7 30-21 44-30-1 18-7 29-17 41l-18 7zm-17 40c17 8 36 9 54-5l14-11c-5 19-23 33-44 33-7 0-16-5-24-17z" opacity=".85"/><path fill="#89a7b8" stroke="#506a82" stroke-width="1.2" stroke-linejoin="round" d="M107 53c11-7 19-13 25-11 7 2 9 8 5 11-3-2-7-4-13 1l-8 5zm9 10c6-2 11-3 16-4 8-4 11 2 9 5-5 4-15 7-25 4z"/><path d="M37 41c11 2 21 7 30 15m0 0c11 4 23 5 34 3m-33 4c1 9 8 14 16 18m28-26 10 0" fill="none" stroke="#9ebbc5" stroke-width="1.5" opacity="0.75" stroke-linecap="round" stroke-linejoin="round"/><circle cx="112" cy="54" r="2.5" fill="#22313f"/><circle cx="111.3" cy="53.1" r="0.725" fill="#f8fbec"/><circle cx="108" cy="66" r="2.4" fill="#22313f"/><circle cx="107.328" cy="65.136" r="0.696" fill="#f8fbec"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 112">
+  <title>만타가오리</title>
+  <defs>
+    <linearGradient id="manta-back" x2=".55" y2="1">
+      <stop stop-color="#9dbac4"/>
+      <stop offset=".44" stop-color="#64869d"/>
+      <stop offset="1" stop-color="#3a546e"/>
+    </linearGradient>
+    <linearGradient id="manta-light" x2=".22" y2="1">
+      <stop stop-color="#bfced0"/>
+      <stop offset="1" stop-color="#8197a9"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#manta-back)" stroke="#435e76" stroke-width="1.5" stroke-linejoin="round"
+    d="M5 86c7-7 14-9 24-9 12 0 24-3 31-10-19-11-28-27-41-35-6-5-11-8-17-10 23-2 43 6 63 17 14 3 22-1 32-12 8-9 14-14 21-20 0 8-3 19-7 29-2 7 2 12 8 16l8-5c6-2 12 2 13 7-6-1-12 1-15 5l1 6 10-3c4-1 7 1 7 4-4 5-11 7-21 7-6 12-18 20-35 25-9 2-17-1-25-6 0-5 5-10 8-15-10 4-24 4-36 3-12-1-21 3-29 6Z"/>
+  <path fill="url(#manta-light)" opacity=".9"
+    d="M66 40c12 2 21-2 31-13 7-8 12-12 19-18-3 13-9 25-18 37-10 8-22 10-33 8-12-13-23-18-39-24 14 1 23 4 40 10ZM69 92c10-4 17-10 23-15 11 0 21-1 30-4-6 12-18 20-35 25-7 1-14 0-18-6Z"/>
+  <path fill="none" stroke="#c9d8d7" stroke-width="1.15" stroke-linecap="round" opacity=".66"
+    d="M18 26c17 5 26 10 39 22m10 12c9 4 19 6 30 5m-22 9c-1 6-6 10-8 15m19 5c13-4 20-10 27-18m7-16c5-2 9-3 13-4"/>
+  <path fill="none" stroke="#3a526b" stroke-width="1.35" stroke-linecap="round" d="M113 64c6 2 11 1 16-1"/>
+  <circle cx="117" cy="55.5" r="2.4" fill="#253747"/>
+  <circle cx="116.4" cy="54.7" r=".66" fill="#f3f7ea"/>
+</svg>

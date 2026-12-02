@@ -1,19 +1,20 @@
 import { formatDuration } from './presentation'
-import { countDifficulties, type ProblemInput, type Question } from '../domain/problems'
+import { countDifficulties, problemCount, problemCounts, type ProblemInput, type ProblemSet, type Question } from '../domain/problems'
 import { DIFFICULTIES } from '../domain/settings'
 
-export function Counts({ questions }: { questions: Question[] }) {
-  const counts = countDifficulties(questions)
-  return <div className="counts"><strong>총 {questions.length}문제</strong>
+export function Counts(props: { questions: Question[] } | { data: ProblemSet }) {
+  const counts = 'data' in props ? problemCounts(props.data) : countDifficulties(props.questions)
+  const total = 'data' in props ? problemCount(props.data) : props.questions.length
+  return <div className="counts"><strong>총 {total}문제</strong>
     {DIFFICULTIES.map(level => <span key={level} className={`chip level-${level}`}>{level} {counts[level]}</span>)}
   </div>
 }
 
-export function ProblemInfo({ data, total }: { data: ProblemInput; total?: number }) {
+export function ProblemInfo({ data, total }: { data: ProblemInput | ProblemSet; total?: number }) {
   return <>
     <p className="subject">{data.subject}</p>
     <h2>{data.title}</h2>
-    <Counts questions={data.questions} />
+    {'id' in data ? <Counts data={data} /> : <Counts questions={data.questions} />}
     {total !== undefined && <p className="expected"><strong>기본 예상 시간</strong> {formatDuration(total)}</p>}
   </>
 }

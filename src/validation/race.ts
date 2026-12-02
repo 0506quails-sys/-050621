@@ -1,14 +1,15 @@
 import type { OpponentCandidate } from '../domain/candidates'
 import { personalizedAccuracy, type PersonalizationModel } from '../domain/personalization'
 import { sameStoredValue } from '../domain/backup'
-import { isActive, MAX_CLOCK_EVENTS, MAX_DRAFT_LENGTH, parseWrong, RACE_VERSION, SCORE_VERSION, scoreRace,
+import { isActive, MANUAL_RACE_VERSION, MAX_CLOCK_EVENTS, MAX_DRAFT_LENGTH, MAX_ROUND_MEMO_LENGTH, parseWrong, RACE_VERSION,
+  SCORE_VERSION, scoreRace, totalWrong, validManualWrongCounts,
   type RaceSession, type RaceStatus } from '../domain/race'
 import { PRNG_VERSION } from '../domain/random'
-import { baseTimeFor, SIMULATION_VERSION, simulationSettingsFor, validateSimulationSettings, type SimulationPlan } from '../domain/simulation'
-import { roundRecommendedSeconds } from '../domain/timeRecommendation'
-import { DIFFICULTIES, TIME_RECOMMENDATION_POLICY as recommendationPolicy, PERSONALIZATION_POLICY, type AppSettings } from '../domain/settings'
+import { baseTimeFor, MANUAL_SIMULATION_VERSION, SIMULATION_VERSION, simulationQuestions, simulationSettingsFor,
+  validateSimulationSettings, type SimulationPlan } from '../domain/simulation'
+import { DIFFICULTIES, PERSONALIZATION_POLICY, type AppSettings } from '../domain/settings'
 import { isObject } from './input'
-import { validProblem, validSettings } from './records'
+import { validProblem, validSettings, validTimeRecommendation } from './records'
 
 const statuses: RaceStatus[] = ['prepared', 'running', 'grading', 'waiting', 'completed', 'cancelled']
 
@@ -52,30 +53,23 @@ function validTimeSelection(value: unknown, expected: number) {
     (value.source !== 'manual' && value.source !== 'recommended')) return false
   const recommendation = value.recommendation
   if (recommendation === undefined) return value.source === 'manual'
-  return isObject(recommendation) && keys(recommendation, ['version', 'sampleCount', 'rawSeconds', 'seconds', 'missingDifficulties']) &&
-    recommendation.version === recommendationPolicy.version &&
-    typeof recommendation.sampleCount === 'number' && Number.isSafeInteger(recommendation.sampleCount) &&
-    recommendation.sampleCount >= recommendationPolicy.minimumSamples && recommendation.sampleCount <= recommendationPolicy.maximumSamples &&
-    typeof recommendation.rawSeconds === 'number' && Number.isFinite(recommendation.rawSeconds) && recommendation.rawSeconds >= 0 &&
-    Number.isSafeInteger(recommendation.seconds) && recommendation.seconds === roundRecommendedSeconds(recommendation.rawSeconds) &&
-    (value.source === 'manual' || recommendation.seconds === expected) &&
-    Array.isArray(recommendation.missingDifficulties) &&
-    recommendation.missingDifficulties.every(level => DIFFICULTIES.includes(level)) &&
-    new Set(recommendation.missingDifficulties).size === recommendation.missingDifficulties.length
+  return validTimeRecommendation(recommendation) && (value.source === 'manual' || recommendation.seconds === expected)
 }
 
 function validPlan(value: unknown, snapshot: AppSettings): value is SimulationPlan {
   if (!isObject(value) || !keys(value, ['problemSet', 'settings', 'ability', 'expectedSeconds', 'seed',
     'algorithmVersion', 'prngVersion', 'condition', 'questions', 'totalSeconds', 'wrongCount', 'personalization', 'timeSelection']) ||
-    (value.algorithmVersion !== 1 && value.algorithmVersion !== 2 && value.algorithmVersion !== SIMULATION_VERSION) || value.prngVersion !== PRNG_VERSION ||
+    (value.algorithmVersion !== 1 && value.algorithmVersion !== 2 && value.algorithmVersion !== SIMULATION_VERSION && value.algorithmVersion !== MANUAL_SIMULATION_VERSION) || value.prngVersion !== PRNG_VERSION ||
     typeof value.seed !== 'number' || !Number.isInteger(value.seed) || value.seed < 0 || value.seed > 0xffff_ffff ||
     !validProblem(value.problemSet) || typeof value.expectedSeconds !== 'number' ||
     !Number.isSafeInteger(value.expectedSeconds) || value.expectedSeconds <= 0 ||
     !isObject(value.settings) || !isObject(value.ability) || !Array.isArray(value.questions)) return false
   const plan = value as unknown as SimulationPlan
   try { validateSimulationSettings(plan.settings) } catch { return false }
-  if (plan.algorithmVersion === SIMULATION_VERSION ? !validTimeSelection(plan.timeSelection, plan.expectedSeconds) :
+  if ((plan.algorithmVersion === MANUAL_SIMULATION_VERSION) !== (plan.problemSet.sourceType === 'manual')) return false
+  if (plan.algorithmVersion >= SIMULATION_VERSION ? !validTimeSelection(plan.timeSelection, plan.expectedSeconds) :
     plan.timeSelection !== undefined) return false
+  const slots = simulationQuestions(plan.problemSet)
   const profile = plan.personalization
   if (plan.algorithmVersion === 1 ? profile !== undefined :
     !isObject(profile) || !keys(profile, ['enabled', 'model']) || profile.enabled !== (snapshot.personalizationEnabled ?? true) ||
@@ -85,14 +79,14 @@ function validPlan(value: unknown, snapshot: AppSettings): value is SimulationPl
     !keys(value.ability, DIFFICULTIES) ||
     DIFFICULTIES.some(level => plan.ability[level] !== (profile?.enabled ?
       profile.model.accuracy[level].probability : plan.settings.difficulty[level].correctProbability)) ||
-    plan.questions.length !== plan.problemSet.questions.length) return false
+    plan.questions.length !== slots.length) return false
   let baseTime: ReturnType<typeof baseTimeFor>
   try { baseTime = baseTimeFor(plan.problemSet, plan.expectedSeconds, plan.settings, profile, plan.timeSelection?.source) }
   catch { return false }
   let cursor = 0
   let wrong = 0
   for (const [index, q] of plan.questions.entries()) {
-    const original = plan.problemSet.questions[index]
+    const original = slots[index]
     const rule = plan.settings.difficulty[original.difficulty]
     const base = baseTime(original.difficulty)
     if (!isObject(q) || !keys(q, ['number', 'difficulty', 'baseSeconds', 'variation', 'solvingSeconds', 'stallSeconds',
@@ -122,8 +116,9 @@ function validPlan(value: unknown, snapshot: AppSettings): value is SimulationPl
 export function validRace(value: unknown): value is RaceSession {
   if (!isObject(value) || !keys(value, ['id', 'recordVersion', 'revision', 'status', 'activeKey', 'plan', 'settingsSnapshot',
     'preparedAt', 'startedAt', 'userCompletedAt', 'userElapsedSeconds', 'draft', 'wrong', 'finishedAt',
-    'scoreVersion', 'result', 'clock', 'candidateId', 'opponentPlanExposed', 'testRecord', 'opponentFastForwarded']) ||
-    (value.recordVersion !== 1 && value.recordVersion !== RACE_VERSION) || value.scoreVersion !== SCORE_VERSION ||
+    'scoreVersion', 'result', 'clock', 'candidateId', 'opponentPlanExposed', 'testRecord', 'opponentFastForwarded',
+    'gradingMode', 'manualDraft', 'manualWrong', 'roundMemo']) ||
+    (value.recordVersion !== 1 && value.recordVersion !== RACE_VERSION && value.recordVersion !== MANUAL_RACE_VERSION) || value.scoreVersion !== SCORE_VERSION ||
     typeof value.id !== 'string' || !value.id.trim() || !statuses.includes(value.status as RaceStatus) ||
     typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
     !validSettings(value.settingsSnapshot) || !validPlan(value.plan, value.settingsSnapshot) ||
@@ -133,6 +128,8 @@ export function validRace(value: unknown): value is RaceSession {
     [...value.clock.events].some(event => !isObject(event) || !keys(event, ['at', 'kind']) || !time(event.at) ||
       (event.kind !== 'backward' && event.kind !== 'mismatch'))) return false
   const race = value as unknown as RaceSession
+  const set = race.plan.problemSet
+  if ((race.recordVersion === MANUAL_RACE_VERSION) !== (set.sourceType === 'manual')) return false
   if ((race.testRecord !== undefined && race.testRecord !== true) ||
     (race.recordVersion === 1 ? race.candidateId !== undefined || race.opponentPlanExposed !== undefined || race.plan.algorithmVersion !== 1 :
       typeof race.candidateId !== 'string' || !race.candidateId.trim() ||
@@ -151,20 +148,36 @@ export function validRace(value: unknown): value is RaceSession {
   if (race.userCompletedAt !== undefined) {
     if (race.startedAt === undefined || race.userCompletedAt < race.startedAt ||
       race.userElapsedSeconds !== (race.userCompletedAt - race.startedAt) / 1000) return false
-  } else if (race.userElapsedSeconds !== undefined || race.draft || race.wrong !== undefined) return false
+  } else if (race.userElapsedSeconds !== undefined || race.draft || race.wrong !== undefined ||
+    race.manualDraft !== undefined || race.manualWrong !== undefined) return false
   if (race.opponentFastForwarded !== undefined && (race.userElapsedSeconds === undefined ||
     race.opponentFastForwarded !== (race.userElapsedSeconds < race.plan.totalSeconds))) return false
-  if (graded && race.wrong === undefined) return false
-  if (race.wrong !== undefined) {
-    if (!graded && race.status !== 'cancelled') return false
-    try {
-      if (!sameStoredValue(parseWrong(race.draft, race.plan), race.wrong)) return false
-    } catch { return false }
+  let wrongCount: number | undefined
+  if (set.sourceType === 'manual') {
+    if (race.gradingMode !== 'difficulty-counts' || race.status === 'waiting' || race.wrong !== undefined || race.draft !== '' ||
+      (race.roundMemo !== undefined && (typeof race.roundMemo !== 'string' || !race.roundMemo ||
+        race.roundMemo.trim() !== race.roundMemo || race.roundMemo.length > MAX_ROUND_MEMO_LENGTH)) ||
+      (race.manualDraft !== undefined && !validManualWrongCounts(race.manualDraft, set.counts, false))) return false
+    if (race.manualWrong !== undefined) {
+      if (race.status !== 'completed' || !validManualWrongCounts(race.manualWrong, set.counts, true) ||
+        !sameStoredValue(race.manualWrong, race.manualDraft)) return false
+      wrongCount = totalWrong(race.manualWrong)
+    }
+  } else {
+    if (race.gradingMode !== undefined || race.manualDraft !== undefined || race.manualWrong !== undefined || race.roundMemo !== undefined) return false
+    if (race.wrong !== undefined) {
+      if (!graded && race.status !== 'cancelled') return false
+      try {
+        if (!sameStoredValue(parseWrong(race.draft, race.plan), race.wrong)) return false
+      } catch { return false }
+      wrongCount = race.wrong.length
+    }
   }
+  if (graded && wrongCount === undefined) return false
   if (race.status === 'completed') {
     return (race.opponentFastForwarded !== undefined ||
       (race.finishedAt! - race.startedAt!) / 1000 >= race.plan.totalSeconds) &&
-      sameStoredValue(race.result, scoreRace(race.userElapsedSeconds!, race.wrong!.length, race.plan))
+      sameStoredValue(race.result, scoreRace(race.userElapsedSeconds!, wrongCount!, race.plan))
   }
   return race.result === undefined
 }

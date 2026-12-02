@@ -12,7 +12,7 @@ test('registers and reloads at a repository path and downloads a consistent back
   })
   await page.goto('/study-pace/')
   await expect(page.getByText('아직 등록한 문제 세트가 없어요')).toBeVisible()
-  await page.getByRole('button', { name: '새 문제 세트' }).tap()
+  await page.getByRole('button', { name: '분석 JSON 등록' }).tap()
   await page.getByLabel('JSON 붙여넣기').fill(sampleJson)
   await page.getByRole('button', { name: '입력 검증' }).tap()
   const preview = page.getByRole('region', { name: '검증 결과' })
@@ -44,7 +44,7 @@ test('registers and reloads at a repository path and downloads a consistent back
   await page.getByRole('button', { name: '뒤로', exact: true }).tap()
   const after = await downloadBackup()
   expect(after.data).toEqual(before.data)
-  expect(after).toMatchObject({ backupFormatVersion: 7, scope: { problemSetCount: 1, appSettingsCount: 1 } })
+  expect(after).toMatchObject({ backupFormatVersion: 8, scope: { problemSetCount: 1, appSettingsCount: 1 } })
   expect(after.data.problemSets[0]).toMatchObject({
     id: expect.any(String), createdAt: expect.any(String), updatedAt: expect.any(String),
     defaultExpectedSeconds: 492, questions: sample.questions,
@@ -54,7 +54,7 @@ test('registers and reloads at a repository path and downloads a consistent back
 
 test('checks uploaded JSON content and renders supplied titles as text', async ({ page }) => {
   await page.goto('/study-pace/')
-  await page.getByRole('button', { name: '새 문제 세트' }).tap()
+  await page.getByRole('button', { name: '분석 JSON 등록' }).tap()
   const fileInput = page.getByLabel('JSON 파일 선택', { exact: true })
   await fileInput.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{broken') })
   await expect(page.getByRole('alert')).toContainText('JSON 문법')

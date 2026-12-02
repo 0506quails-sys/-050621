@@ -2,13 +2,22 @@ import { APP_VERSION, BACKUP_VERSION, DATABASE_VERSION } from '../src/domain/set
 import { IDBFactory } from 'fake-indexeddb'
 import { expect, test, vi } from 'vitest'
 import type { BackupEnvelope } from '../src/domain/backup'
+import type { AnalyzedProblemSet } from '../src/domain/problems'
 import { DB_NAME, createRepository } from '../src/storage/repository'
 import { validateBackup } from '../src/validation/backup'
 import fixture from './fixtures/stage1-algebra-backup.json'
 
 const keep = { replaceIds: new Set<string>(), applySettings: false }
 const original = validateBackup(fixture)
-const [sample] = original.envelope.data.problemSets
+const sample = original.envelope.data.problemSets[0] as AnalyzedProblemSet
+
+function withoutSourceTags(data: BackupEnvelope['data']) {
+  const legacy = structuredClone(data)
+  const sets = [...legacy.problemSets, ...(legacy.raceSessions ?? []).map(race => race.plan.problemSet),
+    ...(legacy.opponentCandidates ?? []).map(candidate => candidate.plan.problemSet)]
+  for (const set of sets) if (set.sourceType === 'analyzed') delete set.sourceType
+  return legacy
+}
 
 function envelope(...problemSets: BackupEnvelope['data']['problemSets']): BackupEnvelope {
   return { ...original.envelope, scope: { ...original.envelope.scope, problemSetCount: problemSets.length },
@@ -110,6 +119,28 @@ test('discards stale choices after a registration and after two simultaneous res
   expect(await first.list()).toHaveLength(2)
 })
 
+test('an explicit template restore advances revision once and preserves candidate snapshots', async () => {
+  const factory = new IDBFactory()
+  const repo = await testRepository(factory)
+  const other = await testRepository(factory)
+  const manual = { mode: 'manual' } as const
+  const input = { title: '10문제 연습', subject: '수학', counts: { 하: 0, 중: 4, 상: 6 } }
+  const template = await repo.addManual(input, 90, manual)
+  const original = validateBackup(await repo.backup())
+  const revised = await other.updateManual(template.id, template.revision, input, 120, manual)
+  await expect(repo.archiveManual(template.id, template.revision)).rejects.toThrow('다른 화면')
+  const [candidate] = await repo.generateCandidates(revised.id, 120)
+  const choice = { ...keep, replaceIds: new Set([template.id]) }
+  await expect(repo.restore(await repo.preview(original), choice)).resolves.toMatchObject({ kind: 'complete', result: { replaced: 1 } })
+  expect(await repo.list()).toEqual([{ ...template, revision: revised.revision + 1 }])
+  const repeat = await repo.preview(original)
+  await expect(repo.restore(repeat, choice)).resolves.toMatchObject({ kind: 'complete', result: { replaced: 0, identical: 1 } })
+  expect(await repo.list()).toEqual([{ ...template, revision: revised.revision + 1 }])
+  expect(await repo.candidates()).toContainEqual(candidate)
+  expect(await repo.races()).toEqual([])
+  expect((await repo.rewards()).balance).toBe(0)
+})
+
 test('detects settings changes between plan and execution even if no sets changed', async () => {
   const db = new IDBFactory()
   const first = await testRepository(db)
@@ -208,7 +239,7 @@ test('restores ecosystem records with their purchase once, keeps local placement
   expect(repeat).toMatchObject({ creatureAdditions: [], creatureKept: 1, rewardAdditions: [] })
   await target.restore(repeat, keep)
 
-  const { creatures: _unused, ...v5Data } = beforePurchase.data
+  const { creatures: _unused, ...v5Data } = withoutSourceTags(beforePurchase.data)
   const { creatureCount: _count, ...v5Scope } = beforePurchase.scope
   const legacy = { ...beforePurchase, backupFormatVersion: 5, databaseSchemaVersion: 5, data: v5Data,
     scope: { ...v5Scope, stores: v5Scope.stores.filter(store => store !== 'creatures') } }
@@ -247,6 +278,7 @@ test('keeps v6 prices and stable names, plus new prices and placement, over repe
 
   const old = await source.backup()
   old.backupFormatVersion = old.databaseSchemaVersion = 6
+  old.data = withoutSourceTags(old.data)
   const preexisting = { id: 'creature:old-gull', purchaseId: 'old-gull', speciesId: 'gull' as const, placed: true,
     position: { x: .25, y: .75 }, purchasedAt: now, updatedAt: now, revision: 1, version: 1 as const }
   old.data.creatures = [preexisting]
