@@ -151,13 +151,14 @@ export function isTodayGoal(goal: Goal, today: string) {
   return goal.status === 'active' && goal.deletedAt === undefined && goal.scheduledDates.includes(today)
 }
 
-function evaluationDate(goal: Goal, today: string): string {
-  return goal.archivedOn && goal.archivedOn < today ? goal.archivedOn : today
+export function goalEvaluationDate(goal: Goal, today: string): string {
+  if (goal.status === 'archived' && isGoalDate(goal.archivedOn)) return goal.archivedOn
+  return today
 }
 
 export function goalMetrics(goal: Goal, checks: readonly GoalCheck[], today: string) {
   if (goal.deletedAt !== undefined) throw new Error('삭제한 목표는 진행률을 계산할 수 없습니다.')
-  const day = evaluationDate(goal, today)
+  const day = goalEvaluationDate(goal, today)
   const completed = new Set(checks.filter(check => check.goalId === goal.id && check.completed).map(check => check.date))
   const endedDates = goal.scheduledDates.filter(date => date < day)
   const ended = endedDates.length
@@ -181,9 +182,9 @@ export function goalMetrics(goal: Goal, checks: readonly GoalCheck[], today: str
 
 export function goalDayStatus(goal: Goal, checks: readonly GoalCheck[], date: string, today: string) {
   if (!goal.scheduledDates.includes(date)) return '쉬는 날'
-  const day = evaluationDate(goal, today)
+  const day = goalEvaluationDate(goal, today)
   if (date <= day && checks.some(check => check.goalId === goal.id && check.date === date && check.completed)) return '완료'
   if (date < day) return '미실천'
-  if (date === day && day === today && isTodayGoal(goal, today)) return '오늘 예정'
+  if (date === today && isTodayGoal(goal, today)) return '오늘 예정'
   return '미래 예정'
 }

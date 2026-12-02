@@ -464,6 +464,7 @@ function App() {
           onEdit={(goal, title, input, previewDate) => writeGoal(() => repository.editGoal(goal, title, input, previewDate))}
           onDelete={goal => writeGoal(() => repository.deleteGoal(goal))}
           onRestore={goal => writeGoal(() => repository.restoreGoal(goal))}
+          onReactivate={goal => writeGoal(() => repository.reactivateGoal(goal))}
           onArchive={goal => writeGoal(() => repository.archiveGoal(goal))} onHome={goHome} onDirty={setGoalDirty} />
       </div>
       <div hidden={page.kind !== 'rewards'}>

@@ -80,14 +80,15 @@ export function validGoalData(value: unknown): value is GoalData {
     if (!validCheck(check)) return false
     const goal = goals.get(check.goalId)
     const key = JSON.stringify([check.goalId, check.date])
-    if (!goal?.scheduled.has(check.date) || (goal.record.archivedOn && check.date > goal.record.archivedOn) || checks.has(key)) return false
+    if (!goal?.scheduled.has(check.date) || (goal.record.status === 'archived' && goal.record.archivedOn &&
+      check.date > goal.record.archivedOn) || checks.has(key)) return false
     checks.add(key)
   }
   const changes = new Set<string>()
   for (const change of value.goalScheduleChanges) {
     if (!validChange(change)) return false
     const goal = goals.get(change.goalId)
-    if (!goal || (goal.record.archivedOn && change.effectiveDate > goal.record.archivedOn &&
+    if (!goal || (goal.record.status === 'archived' && goal.record.archivedOn && change.effectiveDate > goal.record.archivedOn &&
       (!change.nextTitle || !sameDates(change.previousDates, change.nextDates))) || changes.has(change.id)) return false
     changes.add(change.id)
   }

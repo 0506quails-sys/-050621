@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { addDays, editedSchedule, goalDate, goalDayStatus, goalMetrics, goalScheduleEdit, GOAL_RULE_VERSION, GOAL_TIME_ZONE, isGoalDate,
-  isTodayGoal, nextGoalMidnight, scheduleDates, type Goal, type GoalCheck, type GoalScheduleInput } from '../src/domain/goals'
+import { addDays, editedSchedule, goalDate, goalDayStatus, goalEvaluationDate, goalMetrics, goalScheduleEdit, GOAL_RULE_VERSION,
+  GOAL_TIME_ZONE, isGoalDate, isTodayGoal, nextGoalMidnight, scheduleDates, type Goal, type GoalCheck, type GoalScheduleInput } from '../src/domain/goals'
 
 const yearStart = '2026-01-01'
 const schedule = (scheduledDates: string[], changes: Partial<Goal> = {}): Goal => ({
@@ -63,6 +63,27 @@ describe('long-term goal calendar', () => {
 })
 
 describe('long-term goal scores', () => {
+  test('uses the current Seoul day for active goals and the archive anchor only for archived goals', () => {
+    const localTime = Date.parse('2026-12-02T23:40:00+09:00')
+    const today = goalDate(localTime)
+    const tomorrow = goalDate(nextGoalMidnight(localTime))
+    const active = schedule(['2026-12-02', '2026-12-03'], { startDate: '2026-12-02', endDate: '2026-12-03',
+      archivedOn: '2026-12-01' })
+    const archived = { ...active, status: 'archived' as const }
+    expect(today).toBe('2026-12-02')
+    expect(tomorrow).toBe('2026-12-03')
+    expect(goalEvaluationDate(active, today)).toBe(today)
+    expect(goalDayStatus(active, [], today, today)).toBe('오늘 예정')
+    expect(isTodayGoal(active, today)).toBe(true)
+    expect(goalMetrics(active, [], today).progress).toBe(0)
+    expect(goalMetrics(active, [], tomorrow).progress).toBe(50)
+    expect(goalDayStatus(active, [], today, tomorrow)).toBe('미실천')
+    expect(goalEvaluationDate(archived, today)).toBe('2026-12-01')
+    expect(goalDayStatus(archived, [], today, today)).toBe('미래 예정')
+    expect(isTodayGoal(archived, today)).toBe(false)
+    expect(goalMetrics(archived, [], tomorrow).progress).toBe(0)
+  })
+
   test('counts elapsed scheduled days only, starts unevaluated, and caps progress when the period ends', () => {
     const dates = daily(21).filter((_, index) => index !== 5)
     const goal = schedule(dates)

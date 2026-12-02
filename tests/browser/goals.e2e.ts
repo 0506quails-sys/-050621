@@ -181,7 +181,7 @@ test('two tabs persist one check, preview and log future changes, and preserve a
 
   await button(page, '목표 보관').tap()
   await button(page, '보관 확인').tap()
-  await expect(page.getByText(/한국 시간 · 보관됨$/)).toBeVisible()
+  await expect(page.getByText('보관된 목표', { exact: true })).toBeVisible()
   await button(page, '홈으로').tap()
   const { raw, backup } = await exportBackup(page)
   const { goals, goalChecks, goalScheduleChanges } = backup.data
@@ -197,7 +197,7 @@ test('two tabs persist one check, preview and log future changes, and preserve a
 
   await restoreBackup(page, await readFile(legacyBackup))
   await page.goto(detailURL)
-  await expect(page.getByText(/한국 시간 · 보관됨$/)).toBeVisible()
+  await expect(page.getByText('보관된 목표', { exact: true })).toBeVisible()
   await expect(page.getByText(goals![0].opponentName, { exact: false }).first()).toBeVisible()
 
   const fresh = await browser.newContext({ hasTouch: true, timezoneId: 'America/Los_Angeles' })
@@ -353,4 +353,131 @@ test('failed check stays unchecked, and a named soft deletion survives old and r
     expect(recovered.backup.data.goals![0].deletedAt).toBeUndefined()
     expect(recovered.backup.data.goalChecks).toEqual(original.data.goalChecks)
   } finally { await fresh.close() }
+})
+
+test.describe('December 2 archived goal report', () => {
+  test.use({ timezoneId: 'UTC' })
+
+  test('a new active goal and legacy archives remain distinct and resume by their original IDs', async ({ page }) => {
+    const now = new Date('2026-12-02T23:40:00+09:00')
+    const archivedTime = new Date('2026-12-01T12:00:00+09:00').getTime()
+    const sharedTitle = '12월 복습'
+    const archivedId = 'legacy-december-archive'
+    const expiredId = 'legacy-december-expired'
+    const archiveDate = '2026-12-01'
+    const today = '2026-12-02'
+    const tomorrow = '2026-12-03'
+    await setClock(page, now)
+    await page.goto(appPath)
+    expect(await page.evaluate(() => [new Date().toISOString(), Intl.DateTimeFormat().resolvedOptions().timeZone]))
+      .toEqual(['2026-12-02T14:40:00.000Z', 'UTC'])
+
+    const { backup: empty } = await exportBackup(page)
+    const schedule = {
+      startDate: archiveDate, endDate: tomorrow, weekdays: [2, 3, 4], addedDates: [], excludedDates: [],
+      scheduledDates: [archiveDate, today, tomorrow],
+    }
+    const archived = {
+      ...schedule,
+      id: archivedId, title: sharedTitle, status: 'archived' as const, archivedOn: archiveDate,
+      timeZone: 'Asia/Seoul' as const, ruleVersion: 1 as const, opponentName: '박새',
+      createdAt: archivedTime - 5_000, updatedAt: archivedTime, revision: 3,
+    }
+    const previousCheck = { goalId: archivedId, date: archiveDate, completed: true, updatedAt: archivedTime - 2_000 }
+    const expired = { ...archived, id: expiredId, title: '기간이 지난 복습', endDate: archiveDate, scheduledDates: [archiveDate] }
+    const legacy = {
+      ...empty, appVersion: '0.12.0', backupFormatVersion: 8, databaseSchemaVersion: 8,
+      scope: { ...empty.scope, goalCount: 2, goalCheckCount: 1 },
+      data: { ...empty.data, goals: [archived, expired], goalChecks: [previousCheck] },
+    }
+    await restoreBackup(page, backupBytes(legacy))
+    await button(page, '학습').tap()
+    await expect(todayList(page)).toContainText(today)
+    await expect(todayList(page).getByRole('button', { name: sharedTitle })).toHaveCount(0)
+
+    await button(page, '장기 목표 경쟁').tap()
+    await button(page, '새 목표').tap()
+    await page.getByLabel('목표명', { exact: true }).fill(sharedTitle)
+    await expect(page.getByLabel('시작일', { exact: true })).toHaveValue(today)
+    await page.getByLabel('시작일', { exact: true }).fill(archiveDate)
+    await page.getByLabel('종료일', { exact: true }).fill(tomorrow)
+    for (const name of ['화요일', '수요일', '목요일']) {
+      await page.getByRole('checkbox', { name, exact: true }).check()
+    }
+    await button(page, '예정일 미리보기').tap()
+    const preview = heading(page, '실천 예정일').locator('..')
+    for (const date of schedule.scheduledDates) await expect(preview).toContainText(date)
+    await button(page, '목표 저장').tap()
+    await expect(heading(page, sharedTitle)).toBeVisible()
+    await expect(day(page, today, '오늘 예정')).toBeVisible()
+    await expect(page.getByText('오늘 예정', { exact: true }).filter({ visible: true }).first()).toBeVisible()
+    await expect(button(page, '완료 체크')).toBeEnabled()
+    await expect(page.getByText('보관된 목표', { exact: true })).toHaveCount(0)
+    await expect(metric(page, '경쟁자 진행률')).toContainText('33%')
+    const activeUrl = page.url()
+
+    await button(page, '완료 체크').tap()
+    await expect(page.getByText('오늘 완료', { exact: true })).toBeVisible()
+    await expect(day(page, today, '완료')).toBeVisible()
+    await button(page, '홈으로').tap()
+    await expect(todayList(page).getByText('오늘 완료', { exact: true })).toBeVisible()
+    await todayList(page).getByRole('button', { name: sharedTitle, exact: true }).tap()
+    expect(page.url()).toBe(activeUrl)
+    await page.reload()
+    await expect(page.getByText('오늘 완료', { exact: true })).toBeVisible()
+    await button(page, '완료 취소').tap()
+    await expect(day(page, today, '오늘 예정')).toBeVisible()
+
+    await button(page, '홈으로').tap()
+    await button(page, '장기 목표 경쟁').tap()
+    const archivedRow = page.getByRole('listitem').filter({ has: button(page, sharedTitle) }).filter({ hasText: '보관된 목표' })
+    await expect(archivedRow.getByRole('button', { name: '다시 활성화' })).toBeVisible()
+    await archivedRow.getByRole('button', { name: sharedTitle, exact: true }).tap()
+    const archivedUrl = page.url()
+    expect(new URL(archivedUrl).hash).toBe(`#/goal/${archivedId}`)
+    expect(archivedUrl).not.toBe(activeUrl)
+    await expect(page.getByText('보관된 목표', { exact: true })).toBeVisible()
+    await expect(page.getByText('보관 당시 주간 완료 횟수', { exact: true })).toBeVisible()
+    await expect(page.getByText('보관일의 진행률이에요.', { exact: true })).toBeVisible()
+    await expect(page.getByText(new RegExp(`기록 기준일.*${archiveDate}`))).toBeVisible()
+    await expect(day(page, today, '미래 예정')).toBeVisible()
+    await expect(button(page, '완료 체크')).toHaveCount(0)
+
+    await button(page, '다시 활성화').tap()
+    await expect(button(page, '완료 체크')).toBeEnabled()
+    expect(page.url()).toBe(archivedUrl)
+    await expect(page.getByText('보관된 목표', { exact: true })).toHaveCount(0)
+    await expect(day(page, archiveDate, '완료')).toBeVisible()
+    await expect(day(page, today, '오늘 예정')).toBeVisible()
+    await expect(metric(page, '경쟁자 진행률')).toContainText('33%')
+    await button(page, '완료 체크').tap()
+    await expect(day(page, today, '완료')).toBeVisible()
+
+    await page.clock.fastForward(20 * 60_000 + 1)
+    await expect(day(page, today, '완료')).toBeVisible()
+    await expect(day(page, tomorrow, '오늘 예정')).toBeVisible()
+    await expect(metric(page, '경쟁자 진행률')).toContainText('67%')
+    await page.reload()
+    await expect(day(page, tomorrow, '오늘 예정')).toBeVisible()
+    await expect(metric(page, '경쟁자 진행률')).toContainText('67%')
+
+    await button(page, '홈으로').tap()
+    await button(page, '장기 목표 경쟁').tap()
+    await button(page, expired.title).tap()
+    await expect(page.getByText('보관된 목표', { exact: true })).toBeVisible()
+    await button(page, '다시 활성화').tap()
+    await expect(page.getByText(/한국 시간 · 기간 종료$/)).toBeVisible()
+    await expect(button(page, '완료 체크')).toHaveCount(0)
+    await expect(day(page, archiveDate, '미실천')).toBeVisible()
+
+    await button(page, '홈으로').tap()
+    const { backup: saved } = await exportBackup(page)
+    const resumed = saved.data.goals?.find(goal => goal.id === archivedId)
+    expect(resumed).toMatchObject({ id: archivedId, status: 'active', scheduledDates: schedule.scheduledDates })
+    expect(resumed).not.toHaveProperty('archivedOn')
+    expect(saved.data.goalChecks?.filter(check => check.goalId === archivedId)).toEqual([
+      previousCheck, { goalId: archivedId, date: today, completed: true, updatedAt: now.getTime() },
+    ])
+    expect(saved.data.goalChecks?.some(check => check.goalId === expiredId)).toBe(false)
+  })
 })

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { addDays, editedSchedule, goalDayStatus, goalMetrics, goalWeekday, isTodayGoal, scheduleDates,
+import { addDays, editedSchedule, goalDayStatus, goalEvaluationDate, goalMetrics, goalWeekday, isTodayGoal, scheduleDates,
   type Goal, type GoalCheck, type GoalData, type GoalScheduleInput } from '../domain/goals'
 import { storageMessage } from '../storage/repository'
 import './goals.css'
@@ -19,6 +19,7 @@ interface GoalScreenProps extends GoalActions {
   onCreate: (title: string, schedule: GoalScheduleInput, previewDate: string) => Promise<void>
   onEdit: (goal: Goal, title: string, schedule: GoalScheduleInput, previewDate: string) => Promise<void>
   onArchive: (goal: Goal) => Promise<void>
+  onReactivate: (goal: Goal) => Promise<void>
   onDelete: (goal: Goal) => Promise<void>
   onRestore: (goal: Goal) => Promise<void>
   onHome: () => void
@@ -271,7 +272,7 @@ function Calendar({ goal, checks, today }: { goal: Goal; checks: GoalCheck[]; to
   const last = goal.endDate.slice(0, 7) + '-01'
   const clamp = (date: string) => date < first ? first : date > last ? last : date
   const [viewedMonth, setViewedMonth] = useState<string>()
-  const currentMonth = clamp((goal.archivedOn ?? today).slice(0, 7) + '-01')
+  const currentMonth = clamp(goalEvaluationDate(goal, today).slice(0, 7) + '-01')
   const month = viewedMonth ? clamp(viewedMonth) : currentMonth
   const next = addDays(month, 32).slice(0, 7) + '-01'
   const firstMonday = addDays(month, -((goalWeekday(month) + 6) % 7))
@@ -348,8 +349,15 @@ function DeleteGoalDialog({ goal, writing, onCancel, onConfirm }: {
   </dialog>
 }
 
-function Timeline({ goal, metrics }: { goal: Goal; metrics: ReturnType<typeof goalMetrics> }) {
-  if (goal.status === 'archived') return <p className="muted">보관일의 진행률이에요.</p>
+function Timeline({ goal, metrics, today }: { goal: Goal; metrics: ReturnType<typeof goalMetrics>; today: string }) {
+  if (goal.status === 'archived') {
+    const referenceDate = goalEvaluationDate(goal, today)
+    return <div className="goal-milestone">
+      <p className="muted">보관일의 진행률이에요.</p>
+      <p>기록 기준일 <time dateTime={referenceDate}>{referenceDate}</time> (한국 시간)</p>
+      <p>다시 활성화하면 오늘을 기준으로 진행률과 달력을 볼 수 있어요.</p>
+    </div>
+  }
   return <div className="goal-milestone" aria-live="polite">
     {metrics.nextIncreaseDate ? <>
       {metrics.ended === 0 && <p>첫 예정일이 끝나면 진행돼요</p>}
@@ -359,7 +367,7 @@ function Timeline({ goal, metrics }: { goal: Goal; metrics: ReturnType<typeof go
 }
 
 export function GoalScreen({ data, today, writing, goalsError, goalId, visible = true, onDetail, onCheck, onCreate, onEdit,
-  onArchive, onDelete, onRestore, onHome, onDirty }: GoalScreenProps) {
+  onArchive, onReactivate, onDelete, onRestore, onHome, onDirty }: GoalScreenProps) {
   const [editor, setEditor] = useState<Editor>()
   const [archive, setArchive] = useState<Goal>()
   const [deleting, setDeleting] = useState<{ goal: Goal; fromId?: string }>()
@@ -393,7 +401,7 @@ export function GoalScreen({ data, today, writing, goalsError, goalId, visible =
     setFeedback({ text: '목표를 삭제했어요.' })
   }
 
-  async function changeGoal(item: Goal, kind: 'archive' | 'restore') {
+  async function changeGoal(item: Goal, kind: 'archive' | 'reactivate' | 'restore') {
     if (changing.current || writing) return
     changing.current = true
     setFeedback(undefined)
@@ -402,8 +410,12 @@ export function GoalScreen({ data, today, writing, goalsError, goalId, visible =
         await onArchive(item)
         if (editor?.kind === 'edit' && editor.goal.id === item.id) setEditor(undefined)
         setArchive(undefined)
+      } else if (kind === 'reactivate') {
+        await onReactivate(item)
+        if (editor?.kind === 'edit' && editor.goal.id === item.id) setEditor(undefined)
       } else await onRestore(item)
-      setFeedback({ text: kind === 'archive' ? '목표를 보관했어요.' : '목표를 복원했어요.' })
+      const message = { archive: '목표를 보관했어요.', reactivate: '목표를 다시 활성화했어요.', restore: '목표를 복원했어요.' }[kind]
+      setFeedback({ text: message })
     } catch (cause) { setFeedback({ text: goalError(cause), error: true }) }
     finally { changing.current = false }
   }
@@ -414,6 +426,8 @@ export function GoalScreen({ data, today, writing, goalsError, goalId, visible =
         {!(editorVisible && goalId === item.id) &&
           <button type="button" disabled={writing} onClick={() => openEditor({ kind: 'edit', goal: item })}>수정</button>}
         <button type="button" disabled={writing} onClick={() => openDelete(item)}>삭제</button>
+        {item.status === 'archived' &&
+          <button type="button" className="primary" disabled={writing} onClick={() => void changeGoal(item, 'reactivate')}>다시 활성화</button>}
         {goalId === item.id && item.status === 'active' && archive?.id !== item.id &&
           <button type="button" disabled={writing} onClick={() => { setArchive(item); setFeedback(undefined) }}>목표 보관</button>}
       </> : <button type="button" disabled={writing} onClick={() => void changeGoal(item, 'restore')}>복원</button>}
@@ -421,11 +435,14 @@ export function GoalScreen({ data, today, writing, goalsError, goalId, visible =
   }
 
   function goalRow(item: Goal) {
-    const period = item.deletedAt !== undefined ? ' · 삭제됨' : item.status === 'archived' ? ' · 보관됨' :
+    const period = item.deletedAt !== undefined ? ' · 삭제됨' :
       item.endDate < today ? ' · 기간 종료' : ''
     return <li key={item.id} className="panel">
       <div>
-        <button type="button" className="plain" disabled={writing} onClick={() => onDetail(item.id)}>{item.title}</button>
+        <div className="goal-title-row">
+          <button type="button" className="plain" disabled={writing} onClick={() => onDetail(item.id)}>{item.title}</button>
+          {item.deletedAt === undefined && item.status === 'archived' && <span className="goal-archive-badge">보관된 목표</span>}
+        </div>
         <p className="muted">{item.startDate} ~ {item.endDate} · {item.opponentName}{period}</p>
       </div>
       {actions(item)}
@@ -439,7 +456,10 @@ export function GoalScreen({ data, today, writing, goalsError, goalId, visible =
   const deletedGoals = data?.goals.filter(item => item.deletedAt !== undefined) ?? []
   return <div className="goal-screen">
     <div className="goal-panel-heading">
-      <h1>{goal?.title ?? '장기 목표 경쟁'}</h1>
+      <div className="goal-title-row">
+        <h1>{goal?.title ?? '장기 목표 경쟁'}</h1>
+        {goal && goal.deletedAt === undefined && goal.status === 'archived' && <span className="goal-archive-badge">보관된 목표</span>}
+      </div>
       <button type="button" disabled={writing} onClick={onHome}>홈으로</button>
     </div>
     {feedback && <p className={feedback.error ? 'error callout' : 'success callout'} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
@@ -456,12 +476,11 @@ export function GoalScreen({ data, today, writing, goalsError, goalId, visible =
         <p>삭제된 목표입니다. 복원하면 이전 일정과 실천 기록을 다시 볼 수 있어요.</p>
         {actions(goal)}
       </section> : goal && metrics ? <>
-        <p className="intro">{goal.startDate} ~ {goal.endDate} · 한국 시간{goal.status === 'archived' ? ' · 보관됨' :
-          metrics.periodEnded ? ' · 기간 종료' : ''}</p>
+        <p className="intro">{goal.startDate} ~ {goal.endDate} · 한국 시간{metrics.periodEnded ? ' · 기간 종료' : ''}</p>
         {actions(goal)}
         {archive?.id === goal.id && <section className="panel" aria-labelledby="goal-archive-title">
           <h2 id="goal-archive-title">목표를 보관할까요?</h2>
-          <p>보관하면 이후 체크가 마감되고 지금까지의 일정과 기록이 남아요.</p>
+          <p>보관하는 동안 오늘 할 목표에서 숨겨지고 체크할 수 없어요. 일정과 기록은 남으며 나중에 다시 활성화할 수 있어요.</p>
           <div className="actions">
             <button type="button" className="primary" disabled={writing} onClick={() => void changeGoal(archive, 'archive')}>보관 확인</button>
             <button type="button" disabled={writing} onClick={() => setArchive(undefined)}>취소</button>
@@ -477,10 +496,10 @@ export function GoalScreen({ data, today, writing, goalsError, goalId, visible =
           </dl>
           <progress className="race-progress" aria-label="예정일 경과" value={metrics.progress} max={100} />
           <p className="muted">경쟁자 진행률은 마감된 예정일의 비율이에요. 실제 학습 분량의 완료율과는 별개예요.</p>
-          <Timeline goal={goal} metrics={metrics} />
+          <Timeline goal={goal} metrics={metrics} today={today} />
           <TodayCheck key={`${goal.id}:${today}`} goal={goal} checks={checks} today={today} writing={writing} onCheck={onCheck} />
         </section>
-        <Calendar key={goal.id} goal={goal} checks={checks} today={today} />
+        <Calendar key={`${goal.id}:${goal.status}`} goal={goal} checks={checks} today={today} />
         {!!changes?.length && <section className="panel">
           <h2>일정 변경 이력</h2>
           <ul>{changes.map(change => <li key={change.id}>

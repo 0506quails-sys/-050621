@@ -1,6 +1,7 @@
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { expect, test, vi } from 'vitest'
 import { createRepository, DB_NAME } from '../src/storage/repository'
+import { goalMetrics } from '../src/domain/goals'
 import { validateBackup } from '../src/validation/backup'
 import fixture from './fixtures/stage1-algebra-backup.json'
 
@@ -195,4 +196,68 @@ test('a previously archived goal can be renamed and undeleted without resuming t
   expect(data.goals[0]).not.toHaveProperty('deletedAt')
   expect(data.goalScheduleChanges[0]).toMatchObject({ previousTitle: goal.title, nextTitle: '보관 예시 2' })
   expect(validateBackup(await repo.backup()).envelope.data.goals).toEqual(data.goals)
+})
+
+test('reactivates a v8 archived goal at the reported Seoul time and preserves the real check history', async () => {
+  let now = Date.parse('2026-12-01T23:40:00+09:00')
+  const source = createRepository(new IDBFactory(), () => now)
+  const active = await source.createGoal('보관 목표 재현', schedule)
+  await source.checkGoal(active, tuesday, true)
+  await source.archiveGoal((await source.goalData()).goals[0])
+  const backup = await source.backup()
+  backup.backupFormatVersion = backup.databaseSchemaVersion = 8
+  const payload = validateBackup(backup)
+
+  const [saved] = payload.envelope.data.goals!
+  for (const patch of [{ status: 'false' }, { status: null }, { archivedOn: null }, { status: 'active' }, { archivedAt: now }]) {
+    const invalid = { ...backup, data: { ...backup.data, goals: [{ ...saved, ...patch }] } }
+    expect(() => validateBackup(invalid)).toThrow('data.goals')
+  }
+
+  now = Date.parse('2026-12-02T23:40:00+09:00')
+  const factory = new IDBFactory()
+  const first = createRepository(factory, () => now)
+  const other = createRepository(factory, () => now)
+  await first.restore(await first.preview(payload), keep)
+  const migrated = await first.goalData()
+  const [archived] = migrated.goals
+  expect(archived).toMatchObject({ id: active.id, status: 'archived', archivedOn: tuesday })
+  await expect(first.checkGoal(archived, wednesday, true)).rejects.toThrow('오늘 실천할 일정')
+  const competing = await Promise.allSettled([first.reactivateGoal(archived), other.reactivateGoal(archived)])
+  expect(competing.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+  const current = await first.goalData()
+  const [reactivated] = current.goals
+  expect(reactivated).toMatchObject({ id: archived.id, status: 'active', revision: archived.revision + 1 })
+  expect(reactivated).not.toHaveProperty('archivedOn')
+  expect(reactivated.scheduledDates).toEqual(archived.scheduledDates)
+  expect(current.goalChecks).toEqual(migrated.goalChecks)
+  await first.checkGoal(reactivated, wednesday, true)
+  await first.restore(await first.preview(payload), keep)
+  const reopened = await other.goalData()
+  expect(reopened.goals[0].status).toBe('active')
+  expect(reopened.goalChecks).toEqual(expect.arrayContaining([
+    { goalId: active.id, date: tuesday, completed: true, updatedAt: migrated.goalChecks[0].updatedAt },
+    { goalId: active.id, date: wednesday, completed: true, updatedAt: now },
+  ]))
+  expect(reopened.goalChecks).toHaveLength(2)
+  await other.checkGoal(reopened.goals[0], wednesday, false)
+  const cancelled = await first.goalData()
+  expect(cancelled.goalChecks.find(check => check.date === wednesday)?.completed).toBe(false)
+})
+
+test('deleted goals require restoration and expired goals still show their original period after reactivation', async () => {
+  let now = beforeMidnight
+  const repo = createRepository(new IDBFactory(), () => now)
+  const created = await repo.createGoal('이미 지난 목표', schedule)
+  await repo.archiveGoal(created)
+  await repo.deleteGoal((await repo.goalData()).goals[0])
+  const deleted = (await repo.goalData()).goals[0]
+  await expect(repo.reactivateGoal(deleted)).rejects.toThrow('먼저 복원')
+  await repo.restoreGoal(deleted)
+  now = Date.parse('2026-12-07T00:00:01+09:00')
+  await repo.reactivateGoal((await repo.goalData()).goals[0])
+  const { goals: [reactivated], goalChecks } = await repo.goalData()
+  expect(reactivated.status).toBe('active')
+  expect(goalChecks).toEqual([])
+  expect(goalMetrics(reactivated, goalChecks, '2026-12-07')).toMatchObject({ periodEnded: true, progress: 100, score: 0 })
 })

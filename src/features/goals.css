@@ -22,6 +22,22 @@
 }
 
 .goal-simple-list > li > div:first-child { min-width: 0; }
+.goal-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem .65rem;
+  min-width: 0;
+}
+.goal-title-row h1 { overflow-wrap: anywhere; }
+.goal-archive-badge {
+  padding: .2rem .55rem;
+  border-radius: 999px;
+  background: #f5e8cc;
+  color: #654708;
+  font-size: .85rem;
+  font-weight: 700;
+}
 .goal-check {
   display: flex;
   gap: .5rem;

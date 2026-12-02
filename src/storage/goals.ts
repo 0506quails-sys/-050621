@@ -140,6 +140,14 @@ export function goalRepository(open: () => Promise<IDBDatabase>, createId: () =>
         if (goal.status === 'active') return { ...goal, status: 'archived', archivedOn: goalDate(at) }
       })
     },
+    reactivateGoal(snapshot: Goal) {
+      return changeGoal(snapshot, goal => {
+        if (goal.deletedAt !== undefined) throw new Error('삭제한 목표를 먼저 복원하세요.')
+        if (goal.status !== 'archived') return
+        const { archivedOn: _archivedOn, ...current } = goal
+        return { ...current, status: 'active' }
+      })
+    },
     deleteGoal(snapshot: Goal) {
       return changeGoal(snapshot, (goal, deletedAt) => {
         if (goal.deletedAt === undefined) return { ...goal, deletedAt, lifecycleRevision: goal.revision + 1 }
