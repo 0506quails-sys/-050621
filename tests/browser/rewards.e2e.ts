@@ -10,6 +10,12 @@ const heading = (page: Page, name: string) => page.getByRole('heading', { name, 
 const item = (page: Page, name: string) => page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: new RegExp(name) }) })
 const noOverflow = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
 
+async function openRewards(page: Page, balance: number) {
+  await button(page, '생태계').click()
+  await expect(page.getByLabel(`보유 포인트 ${balance}P`, { exact: true })).toBeVisible()
+  await button(page, '내 보상').click()
+}
+
 async function createReward(page: Page, name: string, points: string) {
   await page.getByLabel('보상 이름').fill(name)
   await page.getByLabel('필요한 포인트').fill(points)
@@ -40,8 +46,7 @@ async function backup(page: Page) {
 test('mobile reward management, atomic winning points, score history, two-tab redemption and backup replay', async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(url)
-  await expect(heading(page, '보유 포인트 0P')).toBeVisible()
-  await button(page, '내 보상').click()
+  await openRewards(page, 0)
   const goal = '영화 한 편 보기'
   await createReward(page, goal, '7')
   await expect(button(page, '교환하기')).toBeDisabled()
@@ -52,8 +57,7 @@ test('mobile reward management, atomic winning points, score history, two-tab re
   await button(page, '수정 저장').click()
   await expect(page.getByText(/5P 부족 · 1승 더 필요/)).toBeVisible()
   await noOverflow(page)
-  await button(page, '뒤로').click()
-  await expect(page.getByText(`목표: ${goal}`).filter({ visible: true })).toBeVisible()
+  await button(page, '학습').click()
   await prepare(page)
   await expect(page.getByText(`목표: ${goal}`).filter({ visible: true })).toBeVisible()
   await button(page, '경쟁 시작').click()
@@ -66,7 +70,6 @@ test('mobile reward management, atomic winning points, score history, two-tab re
   await noOverflow(page)
   await button(page, '메인 화면으로').click()
   await expect(heading(page, '문제 세트')).toBeVisible()
-  await expect(heading(page, '보유 포인트 5P')).toBeVisible()
   const saved = await backup(page)
   await button(page, '경쟁 기록').click()
   const record = item(page, title)
@@ -79,9 +82,7 @@ test('mobile reward management, atomic winning points, score history, two-tab re
   await page.reload()
   await expect(page.getByText('승리 보상 +5P')).toBeVisible()
   await button(page, '메인 화면으로').click()
-  await expect(heading(page, '보유 포인트 5P')).toBeVisible()
-
-  await button(page, '내 보상').click()
+  await openRewards(page, 5)
   const another = await context.newPage()
   await another.goto(url + '#/rewards')
   await expect(heading(another, '보유 포인트 5P')).toBeVisible()
@@ -103,7 +104,7 @@ test('mobile reward management, atomic winning points, score history, two-tab re
   await button(page, '삭제 확정').click()
   await expect(item(page, goal)).toHaveCount(0)
   await expect(page.getByText(/영화 한 편 보기 · 사용 5P/)).toBeVisible()
-  await button(page, '뒤로').click()
+  await button(page, '학습').click()
   await button(page, '백업·복원').click()
   for (let count = 0; count < 2; count++) {
     await page.getByLabel('백업 JSON 파일 선택').setInputFiles({ name: 'unspent-fixture.json', mimeType: 'application/json', buffer: saved })
@@ -112,8 +113,7 @@ test('mobile reward management, atomic winning points, score history, two-tab re
     await expect(heading(page, '복원 완료')).toBeVisible()
   }
   await button(page, '뒤로').click()
-  await expect(heading(page, '보유 포인트 0P')).toBeVisible()
-  await button(page, '내 보상').click()
+  await openRewards(page, 0)
   await expect(item(page, goal)).toHaveCount(0)
   await expect(page.getByText(/사용 5P/)).toHaveCount(1)
 })

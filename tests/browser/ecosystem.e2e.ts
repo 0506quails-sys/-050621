@@ -54,7 +54,6 @@ async function seedFourWins(page: Page) {
     await expect(visibleText(page, '승리 보상 +5P')).toBeVisible()
     await button(page, '메인 화면으로').tap()
   }
-  await expect(heading(page, '보유 포인트 20P')).toBeVisible()
 }
 
 async function exportBackup(page: Page) {
@@ -211,8 +210,8 @@ test('two tabs spend one shared reward once and habitat placement survives offli
   await restoreBackup(page, unspent.raw)
   await restoreBackup(page, spent.raw)
   await page.goto(home)
-  await expect(heading(page, '보유 포인트 0P')).toBeVisible()
   await openEcosystem(page)
+  await expect(page.getByLabel('보유 포인트 0P', { exact: true })).toBeVisible()
   await expect(button(page, bird)).toHaveCount(1)
 
   const fresh = await browser.newContext({ hasTouch: true, acceptDownloads: true })
@@ -222,10 +221,10 @@ test('two tabs spend one shared reward once and habitat placement survives offli
     await button(restored, '백업·복원').tap()
     await restoreBackup(restored, spent.raw)
     await restored.goto(home)
-    await expect(heading(restored, '보유 포인트 0P')).toBeVisible()
     const restoredBackup = await exportBackup(restored)
     expect(restoredBackup.data.creatures).toEqual(spent.data.creatures)
     await openEcosystem(restored)
+    await expect(restored.getByLabel('보유 포인트 0P', { exact: true })).toBeVisible()
     await expect(button(restored, bird)).toHaveCount(1)
     await openShop(restored)
     const ownership = restored.getByRole('combobox', { name: '보유 여부', exact: true })
@@ -239,8 +238,8 @@ test('two tabs spend one shared reward once and habitat placement survives offli
     await restoreBackup(restored, legacy)
     await restoreBackup(restored, legacy)
     await button(restored, '학습').tap()
-    await expect(heading(restored, '보유 포인트 0P')).toBeVisible()
     await openEcosystem(restored)
+    await expect(restored.getByLabel('보유 포인트 0P', { exact: true })).toBeVisible()
     await expect(button(restored, bird)).toHaveCount(8)
     await button(restored, '내 생물').tap()
     await expect(heading(restored, bird)).toHaveCount(9)

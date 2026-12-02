@@ -196,6 +196,7 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
       {Boolean(plan.backup.envelope.data.goals?.length) && <>
         <h3>장기 목표</h3>
         <p>목표 {plan.goalAdditions.length}개 · 체크 {plan.goalCheckAdditions.length}개 · 일정 이력 {plan.goalScheduleChangeAdditions.length}개 추가</p>
+        {plan.goalDeletions.length > 0 && <p>목표 {plan.goalDeletions.length}개에 삭제 상태를 반영합니다. 실천 기록은 유지합니다.</p>}
         {plan.goalKept > 0 && <p>충돌 {plan.goalKept}개 · 현재 목표와 기록을 유지합니다.</p>}
       </>}
       <label className="restore-check">
@@ -233,8 +234,9 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
         <p>보상과 포인트 · 추가 {result.rewards.added}개 · 현재 보상 설정 유지 {result.rewards.kept}개</p>}
       {result.creatures && result.creatures.added + result.creatures.kept > 0 &&
         <p>생태계 · 생물 {result.creatures.added}개 추가 · 현재 배치 {result.creatures.kept}개 유지</p>}
-      {result.goals && result.goals.added + result.goals.kept + (result.goals.checksAdded ?? 0) + (result.goals.scheduleChangesAdded ?? 0) > 0 &&
+      {result.goals && result.goals.added + result.goals.kept + (result.goals.deleted ?? 0) + (result.goals.checksAdded ?? 0) + (result.goals.scheduleChangesAdded ?? 0) > 0 &&
         <p>장기 목표 {result.goals.added}개 · 체크 {result.goals.checksAdded ?? 0}개 · 일정 이력 {result.goals.scheduleChangesAdded ?? 0}개 추가 · 충돌 {result.goals.kept}개 유지</p>}
+      {!!result.goals?.deleted && <p>목표 {result.goals.deleted}개에 삭제 상태를 반영했습니다.</p>}
       <p>{result.settingsChanged ? '백업의 설정을 적용했습니다.' : '현재 설정을 유지했습니다.'}</p>
       <p>완료 시각 <time dateTime={result.completedAt}>{localTime(result.completedAt)}</time></p>
     </section>}

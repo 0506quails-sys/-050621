@@ -12,6 +12,7 @@ interface EcosystemProps {
   onBuy: (speciesId: CreatureSpeciesId, requestId: string) => Promise<void>
   onPlace: (creature: Creature, position: CreaturePosition | null) => Promise<void>
   onHome: () => void
+  onRewards: () => void
   onRestChange: (rest: boolean) => void
   onDirty: (dirty: boolean) => void
 }
@@ -171,7 +172,7 @@ function showError(cause: unknown) {
   return cause instanceof Error && !(cause instanceof DOMException) ? cause.message : storageMessage(cause)
 }
 
-export function Ecosystem({ data, balance, writing, error, onBuy, onPlace, onHome, onRestChange, onDirty }: EcosystemProps) {
+export function Ecosystem({ data, balance, writing, error, onBuy, onPlace, onHome, onRewards, onRestChange, onDirty }: EcosystemProps) {
   const [panel, setPanel] = useState<'scene' | 'shop' | 'collection' | 'book'>('scene')
   const [detail, setDetail] = useState<CreatureSpeciesId>()
   const [resting, setResting] = useState(false)
@@ -257,6 +258,7 @@ export function Ecosystem({ data, balance, writing, error, onBuy, onPlace, onHom
       <h1>내 생태계</h1>
       <div className="actions">
         {balance !== undefined && <span className="eco-balance" aria-label={`보유 포인트 ${balance}P`}>{balance}P</span>}
+        <button type="button" onClick={onRewards} disabled={writing || !!order || !!placement}>내 보상</button>
         <button type="button" onClick={onHome} disabled={writing || !!order || !!placement}>홈으로</button>
       </div>
     </div>

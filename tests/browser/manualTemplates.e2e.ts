@@ -149,7 +149,7 @@ test('offline saved sets support separate rounds, count-based grades, editing, c
 
   const saved = await backup(page)
   const after = saved.contents.data
-  expect(saved.contents.backupFormatVersion).toBe(8)
+  expect(saved.contents.backupFormatVersion).toBe(9)
   expect(after.problemSets).toHaveLength(2)
   const archived = after.problemSets.find((item: { id: string }) => item.id === before.problemSets[0].id)
   expect(archived).toMatchObject({ title: updatedTitle, archived: true, defaultExpectedSeconds: 45, counts: { 하: 1, 중: 2, 상: 3 } })

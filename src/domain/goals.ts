@@ -15,6 +15,9 @@ export interface Goal extends GoalScheduleInput {
   updatedAt: number
   revision: number
   archivedOn?: string
+  deletedAt?: number
+  restoredAt?: number
+  lifecycleRevision?: number
 }
 
 export interface GoalCheck {
@@ -30,6 +33,8 @@ export interface GoalScheduleChange {
   effectiveDate: string
   previousDates: string[]
   nextDates: string[]
+  previousTitle?: string
+  nextTitle?: string
   updatedAt: number
 }
 
@@ -56,6 +61,19 @@ export function goalDate(now = Date.now()): string {
   return `${fields.year.padStart(4, '0')}-${fields.month}-${fields.day}`
 }
 
+export function nextGoalMidnight(now: number) {
+  const today = goalDate(now)
+  let before = now
+  let after = now + 36 * 60 * 60 * 1000
+  while (after - before > 1) {
+    const middle = Math.floor((before + after) / 2)
+    if (goalDate(middle) === today) before = middle
+    else after = middle
+  }
+  return after
+}
+
+// UTC is only a convenient arithmetic calendar for date keys. Clock instants use goalDate.
 const dayStart = (date: string) => Date.parse(`${date}T00:00:00.000Z`)
 const isoDay = (instant: number) => new Date(instant).toISOString().slice(0, 10)
 
@@ -97,16 +115,40 @@ export function scheduleDates(input: GoalScheduleInput): string[] {
   return scheduled
 }
 
-export function editedSchedule(goal: Goal, input: GoalScheduleInput, today: string): string[] {
-  if (goal.status === 'archived') throw new Error('보관한 목표의 일정은 수정할 수 없습니다.')
+export function goalScheduleEdit(goal: Goal, input: GoalScheduleInput, today: string) {
+  if (goal.deletedAt !== undefined) throw new Error('삭제한 목표는 복원한 뒤 수정하세요.')
   if (input.startDate !== goal.startDate && (goal.startDate <= today || input.startDate <= today)) {
     throw new Error('오늘과 과거의 시작일은 변경할 수 없습니다.')
   }
-  const lockedDates = goal.scheduledDates.filter(date => date <= today)
-  if (input.endDate < today) throw new Error('종료일은 오늘 이후로 정하세요.')
-  const dates = [...lockedDates, ...scheduleDates(input).filter(date => date > today)]
+  if (input.endDate < today && input.endDate !== goal.endDate) throw new Error('종료일은 오늘 이후로 정하세요.')
+  const keepOldExceptions = (saved: string[], edited: string[]) =>
+    [...saved.filter(date => date <= today), ...edited.filter(date => date > today)]
+  const schedule = { ...input, addedDates: keepOldExceptions(goal.addedDates, input.addedDates),
+    excludedDates: keepOldExceptions(goal.excludedDates, input.excludedDates) }
+  const sameItems = <T extends string | number>(first: T[], second: T[]) => {
+    const items = new Set(first)
+    return items.size === new Set(second).size && second.every(item => items.has(item))
+  }
+  const unchanged = goal.startDate === schedule.startDate && goal.endDate === schedule.endDate &&
+    sameItems(goal.weekdays, schedule.weekdays) && sameItems(goal.addedDates, schedule.addedDates) &&
+    sameItems(goal.excludedDates, schedule.excludedDates)
+  if (unchanged) {
+    const { startDate, endDate, weekdays, addedDates, excludedDates } = goal
+    return { schedule: { startDate, endDate, weekdays, addedDates, excludedDates }, dates: goal.scheduledDates }
+  }
+  if (goal.status === 'archived') throw new Error('보관한 목표의 일정은 수정할 수 없습니다.')
+  const generated = scheduleDates(schedule)
+  const dates = [...goal.scheduledDates.filter(date => date <= today), ...generated.filter(date => date > today)]
   if (!dates.length) throw new Error('실천 예정일을 하나 이상 선택하세요.')
-  return dates
+  return { schedule, dates }
+}
+
+export function editedSchedule(goal: Goal, input: GoalScheduleInput, today: string): string[] {
+  return goalScheduleEdit(goal, input, today).dates
+}
+
+export function isTodayGoal(goal: Goal, today: string) {
+  return goal.status === 'active' && goal.deletedAt === undefined && goal.scheduledDates.includes(today)
 }
 
 function evaluationDate(goal: Goal, today: string): string {
@@ -114,6 +156,7 @@ function evaluationDate(goal: Goal, today: string): string {
 }
 
 export function goalMetrics(goal: Goal, checks: readonly GoalCheck[], today: string) {
+  if (goal.deletedAt !== undefined) throw new Error('삭제한 목표는 진행률을 계산할 수 없습니다.')
   const day = evaluationDate(goal, today)
   const completed = new Set(checks.filter(check => check.goalId === goal.id && check.completed).map(check => check.date))
   const endedDates = goal.scheduledDates.filter(date => date < day)
@@ -122,11 +165,14 @@ export function goalMetrics(goal: Goal, checks: readonly GoalCheck[], today: str
   const doneToday = Number(goal.scheduledDates.includes(day) && completed.has(day))
   const finished = endedDates.filter(date => completed.has(date)).length + doneToday
   const counted = ended + doneToday
+  const nextScheduledDate = goal.status === 'active' ? goal.scheduledDates[ended] : undefined
   const monday = addDays(day, -((goalWeekday(day) + 6) % 7))
   let streak = doneToday
   for (let i = endedDates.length - 1; i >= 0 && completed.has(endedDates[i]); i--) streak++
   return {
     ended, total, progress: total === 0 ? 0 : 100 * ended / total,
+    nextIncreaseDate: nextScheduledDate ? addDays(nextScheduledDate, 1) : null,
+    periodEnded: goal.endDate < day,
     score: counted === 0 ? null : 100 * finished / counted,
     weekCompleted: goal.scheduledDates.filter(date => date >= monday && date <= day && completed.has(date)).length,
     streak,
@@ -138,6 +184,6 @@ export function goalDayStatus(goal: Goal, checks: readonly GoalCheck[], date: st
   const day = evaluationDate(goal, today)
   if (date <= day && checks.some(check => check.goalId === goal.id && check.date === date && check.completed)) return '완료'
   if (date < day) return '미실천'
-  if (date === day && day === today && goal.status === 'active') return '오늘 예정'
+  if (date === day && day === today && isTodayGoal(goal, today)) return '오늘 예정'
   return '미래 예정'
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { addDays, editedSchedule, goalDate, goalDayStatus, goalMetrics, GOAL_RULE_VERSION, GOAL_TIME_ZONE, isGoalDate,
-  scheduleDates, type Goal, type GoalCheck, type GoalScheduleInput } from '../src/domain/goals'
+import { addDays, editedSchedule, goalDate, goalDayStatus, goalMetrics, goalScheduleEdit, GOAL_RULE_VERSION, GOAL_TIME_ZONE, isGoalDate,
+  isTodayGoal, nextGoalMidnight, scheduleDates, type Goal, type GoalCheck, type GoalScheduleInput } from '../src/domain/goals'
 
 const yearStart = '2026-01-01'
 const schedule = (scheduledDates: string[], changes: Partial<Goal> = {}): Goal => ({
@@ -20,6 +20,8 @@ describe('long-term goal calendar', () => {
     const midnight = Date.parse('2026-11-30T15:00:00Z')
     expect(goalDate(midnight - 1)).toBe('2026-11-30')
     expect(goalDate(midnight)).toBe('2026-12-01')
+    expect(nextGoalMidnight(midnight - 1)).toBe(midnight)
+    expect(nextGoalMidnight(midnight)).toBe(Date.parse('2026-12-01T15:00:00Z'))
     expect(isGoalDate('2028-02-29')).toBe(true)
     expect(isGoalDate('2026-02-29')).toBe(false)
     expect(isGoalDate('2026-2-01')).toBe(false)
@@ -33,6 +35,8 @@ describe('long-term goal calendar', () => {
     expect(() => scheduleDates({ ...input, addedDates: ['2026-12-07'] })).toThrow('기간')
     expect(() => scheduleDates({ ...input, startDate: '2020-01-01' })).toThrow('이내')
     expect(() => scheduleDates({ ...input, weekdays: [7] })).toThrow('요일')
+    expect(scheduleDates({ startDate: '2026-11-29', endDate: '2026-12-06', weekdays: [0],
+      addedDates: [], excludedDates: [] })).toEqual(['2026-11-29', '2026-12-06'])
   })
 
   test('future edits preserve past and today, and validate fixed dates and period', () => {
@@ -43,16 +47,32 @@ describe('long-term goal calendar', () => {
     expect(() => editedSchedule(goal, { ...input, endDate: '2026-11-30' }, '2026-12-01')).toThrow('종료일')
     expect(editedSchedule(goal, { ...input, weekdays: [] }, '2026-12-05')).toEqual(goal.scheduledDates)
   })
+
+  test('retains saved exceptions in a future edit and allows unchanged past-ended and archived schedules', () => {
+    const goal = schedule(scheduleDates(input), input)
+    const extended = goalScheduleEdit(goal, { ...input, endDate: '2026-12-07', addedDates: [], excludedDates: [] }, '2026-12-06')
+    expect(extended.schedule.addedDates).toEqual(input.addedDates)
+    expect(extended.schedule.excludedDates).toEqual(input.excludedDates)
+    expect(extended.dates).toEqual([...goal.scheduledDates, '2026-12-07'])
+    expect(editedSchedule(goal, input, '2027-01-01')).toEqual(goal.scheduledDates)
+    const archived = { ...goal, status: 'archived' as const, archivedOn: '2026-11-30' }
+    expect(editedSchedule(archived, input, '2027-01-01')).toEqual(goal.scheduledDates)
+    expect(() => editedSchedule(archived, { ...input, endDate: '2027-01-02' }, '2027-01-01')).toThrow('보관')
+    expect(() => editedSchedule(goal, { ...input, weekdays: [], addedDates: [], excludedDates: [] }, '2026-11-29')).toThrow('하나 이상')
+  })
 })
 
 describe('long-term goal scores', () => {
   test('counts elapsed scheduled days only, starts unevaluated, and caps progress when the period ends', () => {
     const dates = daily(21).filter((_, index) => index !== 5)
     const goal = schedule(dates)
-    expect(goalMetrics(goal, [], '2025-12-31')).toMatchObject({ total: 20, ended: 0, progress: 0, score: null, streak: 0 })
-    expect(goalMetrics(goal, [], '2026-01-06').progress).toBe(25)
-    expect(goalMetrics(goal, [], '2026-01-07').progress).toBe(25)
-    expect(goalMetrics(goal, [], '2026-02-01')).toMatchObject({ total: 20, ended: 20, progress: 100, score: 0 })
+    expect(goalMetrics(goal, [], '2025-12-31')).toMatchObject({ total: 20, ended: 0, progress: 0, score: null, streak: 0,
+      nextIncreaseDate: '2026-01-02', periodEnded: false })
+    expect(goalMetrics(goal, [], '2026-01-06')).toMatchObject({ progress: 25, nextIncreaseDate: '2026-01-08' })
+    expect(goalMetrics(goal, [], '2026-01-07')).toMatchObject({ progress: 25, nextIncreaseDate: '2026-01-08' })
+    expect(goalMetrics(goal, [], '2026-01-25')).toMatchObject({ progress: 100, nextIncreaseDate: null, periodEnded: false })
+    expect(goalMetrics(goal, [], '2026-02-01')).toMatchObject({ total: 20, ended: 20, progress: 100, score: 0,
+      nextIncreaseDate: null, periodEnded: true })
   })
 
   test('checks and cancellations alter today’s score only, and missed days count after midnight', () => {
@@ -83,8 +103,21 @@ describe('long-term goal scores', () => {
     expect(['2026-01-01', '2026-01-02', '2026-01-04', '2026-01-05', '2026-01-07'].map(date =>
       goalDayStatus(goal, done.slice(0, 1), date, '2026-01-05'))).toEqual(['완료', '쉬는 날', '미실천', '오늘 예정', '미래 예정'])
     const archived = { ...goal, status: 'archived' as const, archivedOn: '2026-01-05' }
-    expect(goalMetrics(archived, done, '2026-03-01')).toMatchObject({ ended: 2, total: 4, progress: 50, score: 100 * 2 / 3, streak: 1 })
+    expect(goalMetrics(archived, done, '2026-03-01')).toMatchObject({ ended: 2, total: 4, progress: 50, score: 100 * 2 / 3, streak: 1,
+      nextIncreaseDate: null })
     expect(goalDayStatus(archived, done, '2026-01-05', '2026-03-01')).toBe('완료')
     expect(goalDayStatus(archived, done, '2026-01-07', '2026-03-01')).toBe('미래 예정')
+  })
+
+  test('checks leave today scheduled and deleted and archived schedules cannot be checked', () => {
+    const goal = schedule(['2026-01-01', '2026-01-04'])
+    const today = '2026-01-04'
+    expect(isTodayGoal(goal, today)).toBe(true)
+    expect(goalDayStatus(goal, checks(today), today, today)).toBe('완료')
+    expect(isTodayGoal(goal, '2026-01-03')).toBe(false)
+    expect(isTodayGoal({ ...goal, status: 'archived', archivedOn: today }, today)).toBe(false)
+    const deleted = { ...goal, deletedAt: 0 }
+    expect(isTodayGoal(deleted, today)).toBe(false)
+    expect(() => goalMetrics(deleted, [], today)).toThrow('삭제')
   })
 })

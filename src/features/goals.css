@@ -22,7 +22,40 @@
 }
 
 .goal-simple-list > li > div:first-child { min-width: 0; }
-.goal-check p { margin-bottom: 0; }
+.goal-check {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.goal-check p { margin: 0; }
+.goal-today-done {
+  color: #1d5838;
+  background: #e3f4e9;
+  border-radius: .4rem;
+  padding: .25rem .55rem;
+  font-weight: 700;
+}
+.goal-milestone { margin-block: .75rem; }
+.goal-milestone p { margin-block: .2rem; }
+.goal-deleted-list summary {
+  min-height: 44px;
+  padding-block: .5rem;
+  cursor: pointer;
+  font-weight: 750;
+}
+.goal-delete-dialog {
+  width: min(92vw, 28rem);
+  max-width: 100%;
+  padding: 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: #fffdf7;
+  color: inherit;
+}
+.goal-delete-dialog::backdrop { background: rgb(17 35 29 / .5); }
+button.goal-danger { background: #8a302d; border-color: #8a302d; color: white; }
+button.goal-danger:not(:disabled):hover { background: #702725; border-color: #702725; }
 
 .goal-form fieldset {
   border: 0;

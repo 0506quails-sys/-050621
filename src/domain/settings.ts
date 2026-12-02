@@ -2,9 +2,9 @@ import app from '../../package.json'
 
 export const APP_IDENTIFIER = 'study-pace'
 export const APP_VERSION = app.version
-export const DATABASE_VERSION = 8
+export const DATABASE_VERSION = 9
 export const INPUT_VERSION = 1
-export const BACKUP_VERSION = 8
+export const BACKUP_VERSION = 9
 export const PROBLEM_RECORD_VERSION = 1
 export const SETTINGS_RECORD_VERSION = 1
 export const SETTINGS_ID = 'default'

@@ -110,6 +110,7 @@ function migrate(db: IDBDatabase, transaction: IDBTransaction, oldVersion: numbe
   if (oldVersion < 6) db.createObjectStore(CREATURES, { keyPath: 'id' })
   // v7 records the catalog version on new debits. Legacy records remain intact.
   // v8 adds manual templates and count grading to existing stores. Old records keep their shape.
+  // v9 adds goal deletion/restore markers and title history. Stored dates and checks remain untouched.
 }
 
 // A persisted UUID uses Web Crypto even on an HTTP origin with getRandomValues only.
@@ -294,13 +295,15 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
         for (const record of rewardAdditions) rewards.add(record)
         const creatures = transaction.objectStore(CREATURES)
         for (const creature of current.creatureAdditions) creatures.add(creature)
+        const mergedGoalRecords = new Map([...data.goals!, ...current.goalAdditions, ...current.goalDeletions].map(goal => [goal.id, goal]))
         const mergedGoals = {
-          goals: [...data.goals!, ...current.goalAdditions],
+          goals: [...mergedGoalRecords.values()],
           goalChecks: [...data.goalChecks!, ...current.goalCheckAdditions],
           goalScheduleChanges: [...data.goalScheduleChanges!, ...current.goalScheduleChangeAdditions],
         }
         if (!validGoalData(mergedGoals)) throw new Error('장기 목표와 일정 기록이 맞지 않습니다. 현재 데이터를 유지했습니다.')
         for (const goal of current.goalAdditions) transaction.objectStore(GOALS).add(goal)
+        for (const goal of current.goalDeletions) transaction.objectStore(GOALS).put(goal)
         for (const check of current.goalCheckAdditions) transaction.objectStore(GOAL_CHECKS).add(check)
         for (const change of current.goalScheduleChangeAdditions) transaction.objectStore(GOAL_CHANGES).add(change)
         const candidates = transaction.objectStore(CANDIDATES)
@@ -332,8 +335,8 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
           settingsChanged, completedAt: '',
           rewards: { added: rewardAdditions.length, kept: current.rewardKept },
           creatures: { added: current.creatureAdditions.length, kept: current.creatureKept },
-          goals: { added: current.goalAdditions.length + current.goalCheckAdditions.length + current.goalScheduleChangeAdditions.length,
-            kept: current.goalKept },
+          goals: { added: current.goalAdditions.length, deleted: current.goalDeletions.length, kept: current.goalKept,
+            checksAdded: current.goalCheckAdditions.length, scheduleChangesAdded: current.goalScheduleChangeAdditions.length },
           candidates: { added: current.candidateAdditions.length, identical: current.candidateIdentical,
             kept: current.candidateKept },
           races: { added: current.raceAdditions.length, replaced: raceReplacements.length,

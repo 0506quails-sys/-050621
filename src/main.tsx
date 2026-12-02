@@ -1,6 +1,6 @@
 import type { Creature, CreaturePosition, CreatureSpeciesId } from './domain/ecosystem'
 import { Ecosystem } from './features/Ecosystem'
-import { goalDate, type Goal, type GoalData } from './domain/goals'
+import { goalDate, nextGoalMidnight, type Goal, type GoalData } from './domain/goals'
 import { GoalHome, GoalScreen } from './features/Goals'
 import type { TimeSelection, TimeSource } from './domain/timeRecommendation'
 import { useOpponentNames, raceNameKey } from './features/opponentNames'
@@ -8,8 +8,8 @@ import { formatDuration, formatRecordDate, outcomeLabels, scoreNumber } from './
 import { candidateRequests, type OpponentCandidate } from './domain/candidates'
 import { isActive, type RaceSession } from './domain/race'
 import type { RewardSummary } from './domain/rewards'
-import { RewardGoal, Rewards } from './features/Rewards'
-import { RaceRecord, RaceView, raceLabels } from './features/Race'
+import { Rewards } from './features/Rewards'
+import { RaceRecord, RaceView } from './features/Race'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ManualProblemInput, ManualProblemSet, ProblemSet, ProblemTimeSource } from './domain/problems'
@@ -82,22 +82,26 @@ function App() {
   }
 
   useEffect(() => {
-    void refreshGoals()
-    const onFocus = () => { setToday(goalDate()); void refreshGoals() }
-    window.addEventListener('focus', onFocus)
-    window.addEventListener('pageshow', onFocus)
-    document.addEventListener('visibilitychange', onFocus)
-    return () => {
-      window.removeEventListener('focus', onFocus)
-      window.removeEventListener('pageshow', onFocus)
-      document.removeEventListener('visibilitychange', onFocus)
+    let midnight: number | undefined
+    function refreshGoalDay() {
+      window.clearTimeout(midnight)
+      const now = Date.now()
+      setToday(goalDate(now))
+      void refreshGoals()
+      midnight = window.setTimeout(refreshGoalDay, Math.max(1, nextGoalMidnight(now) - Date.now()))
     }
-  }, [reload, page, today])
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setToday(goalDate()), 1000)
-    return () => window.clearInterval(timer)
-  }, [])
+    const onVisible = () => { if (!document.hidden) refreshGoalDay() }
+    refreshGoalDay()
+    window.addEventListener('focus', refreshGoalDay)
+    window.addEventListener('pageshow', refreshGoalDay)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearTimeout(midnight)
+      window.removeEventListener('focus', refreshGoalDay)
+      window.removeEventListener('pageshow', refreshGoalDay)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [reload, page])
 
   async function writeGoal<T>(write: () => Promise<T>): Promise<T> {
     if (!beginWrite()) throw new Error('저장 작업이 끝난 뒤 다시 시도하세요.')
@@ -110,7 +114,14 @@ function App() {
   }
 
   const openGoal = (id: string) => navigate({ kind: 'goal', id })
-  const checkGoal = (goal: Goal, completed: boolean) => writeGoal(() => repository.checkGoal(goal, today, completed))
+  async function checkGoal(goal: Goal, completed: boolean) {
+    setFeedback(undefined)
+    try { await writeGoal(() => repository.checkGoal(goal, today, completed)) }
+    catch (error) {
+      const text = error instanceof Error && !(error instanceof DOMException) ? error.message : storageMessage(error)
+      setFeedback({ route: page, text, error: true })
+    }
+  }
 
   async function refreshCreatures() {
     const request = ++creatureRead.current
@@ -127,7 +138,7 @@ function App() {
       setRest(false)
       setEcosystemDirty(false)
     }
-    if (page.kind !== 'home' && page.kind !== 'ecosystem') return
+    if (page.kind !== 'ecosystem') return
     void refreshCreatures()
     const refresh = () => void refreshCreatures()
     window.addEventListener('focus', refresh)
@@ -418,42 +429,14 @@ function App() {
         onClick={() => { if (!writePending.current && !updatePending.current) navigation.back() }}>← 뒤로</button>}
       {writing && page.kind !== 'register' && page.kind !== 'restore' && <p role="status">저장 작업을 완료하는 중입니다.</p>}
       {page.kind === 'home' && <>
-        <div className="home-dashboard">
-          <section className="panel home-landscape">
-            <img src={`${import.meta.env.BASE_URL}art/ecosystem.webp`} alt="숲에서 모래 해안과 청록빛 바다로 이어지는 풍경" />
-            <div className="home-landscape-title">
-              <div><h2>내 생태계</h2><p>{creatures?.length ? `함께하는 생물 ${creatures.length}마리` : '숲 · 해안 · 바다'}</p></div>
-              <button type="button" className="primary" disabled={writing}
-                onClick={() => navigate({ kind: 'ecosystem' })}>생태계 둘러보기</button>
-            </div>
-          </section>
-          <div className="home-side">
-            <GoalHome data={goals} today={today} writing={writing} goalsError={goalsError}
-              onList={() => navigate({ kind: 'goals' })} onDetail={openGoal} onCheck={checkGoal} />
-            <section className="panel wallet-summary">
-              <div><h2>{rewards && !rewardError ? `보유 포인트 ${rewards.balance}P` : '보상 포인트'}</h2>
-                {rewardError && <p role="alert" className="error">{rewardError}</p>}
-                <RewardGoal summary={rewardError ? undefined : rewards} />
-              </div>
-              <button type="button" disabled={writing} onClick={() => navigate({ kind: 'rewards' })}>내 보상</button>
-            </section>
-          </div>
-        </div>
-        <section className="panel home-race">
-          <div>
-            <h2>문제 풀이 경쟁</h2>
-            {activeRace ? <p>{activeRace.plan.problemSet.title} · {opponentName(raceNameKey(activeRace))} · {raceLabels[activeRace.status]}</p> :
-              <p>문제 세트를 선택하고 경쟁을 준비하세요.</p>}
-          </div>
-          <button type="button" className="primary" disabled={writing}
-            onClick={() => activeRace ? navigate({ kind: 'race', id: activeRace.id }) : document.getElementById('study-sets')?.focus()}>
-            {activeRace ? '경쟁 이어하기' : '문제 세트 선택'}
-          </button>
-        </section>
+        <GoalHome data={goals} today={today} writing={writing} goalsError={goalsError}
+          onList={() => navigate({ kind: 'goals' })} onDetail={openGoal} onCheck={checkGoal} />
         {raceError && <p role="alert" className="error">{raceError}</p>}
         <div className="heading study-heading">
-          <h1 id="study-sets" tabIndex={-1}>문제 세트</h1>
+          <h1>문제 세트</h1>
           <div className="actions">
+            {activeRace && <button type="button" className="primary" disabled={writing}
+              onClick={() => navigate({ kind: 'race', id: activeRace.id })}>경쟁 이어하기</button>}
             <button type="button" disabled={exporting} onClick={download}>{exporting ? '내보내는 중…' : '백업 내보내기'}</button>
             <button type="button" disabled={writing || !records || Boolean(listError)} onClick={() => navigate({ kind: 'restore' })}>백업·복원</button>
             <button type="button" disabled={writing} onClick={() => navigate({ kind: 'history' })}>경쟁 기록</button>
@@ -469,15 +452,18 @@ function App() {
       </>}
       {page.kind === 'ecosystem' && <Ecosystem data={creatures} balance={rewardError ? undefined : rewards?.balance}
         writing={writing} error={ecosystemError || rewardError} onBuy={buyCreature} onPlace={placeCreature}
-        onHome={goHome} onRestChange={setRest} onDirty={setEcosystemDirty} />}
+        onHome={goHome} onRewards={() => navigate({ kind: 'rewards' })} onRestChange={setRest} onDirty={setEcosystemDirty} />}
       <div hidden={page.kind !== 'goals' && page.kind !== 'goal'}>
         <GoalScreen data={goals} today={today} writing={writing} goalsError={goalsError}
+          visible={page.kind === 'goal' || page.kind === 'goals'}
           goalId={page.kind === 'goal' ? page.id : undefined} onDetail={openGoal} onCheck={checkGoal}
           onCreate={async (title, input, previewDate) => {
             const goal = await writeGoal(() => repository.createGoal(title, input, previewDate))
             if (navigation.current.current.kind === 'goals') openGoal(goal.id)
           }}
-          onEdit={(goal, input, previewDate) => writeGoal(() => repository.editGoalSchedule(goal, input, previewDate))}
+          onEdit={(goal, title, input, previewDate) => writeGoal(() => repository.editGoal(goal, title, input, previewDate))}
+          onDelete={goal => writeGoal(() => repository.deleteGoal(goal))}
+          onRestore={goal => writeGoal(() => repository.restoreGoal(goal))}
           onArchive={goal => writeGoal(() => repository.archiveGoal(goal))} onHome={goHome} onDirty={setGoalDirty} />
       </div>
       <div hidden={page.kind !== 'rewards'}>

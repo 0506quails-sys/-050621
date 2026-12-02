@@ -3,9 +3,10 @@ import { GOAL_MAX_DAYS, GOAL_RULE_VERSION, GOAL_TIME_ZONE, goalDate, isGoalDate,
 import { isObject } from './input'
 
 const goalKeys = ['id', 'title', 'startDate', 'endDate', 'timeZone', 'scheduledDates', 'opponentName',
-  'weekdays', 'addedDates', 'excludedDates', 'status', 'ruleVersion', 'createdAt', 'updatedAt', 'revision', 'archivedOn']
+  'weekdays', 'addedDates', 'excludedDates', 'status', 'ruleVersion', 'createdAt', 'updatedAt', 'revision', 'archivedOn',
+  'deletedAt', 'restoredAt', 'lifecycleRevision']
 const checkKeys = ['goalId', 'date', 'completed', 'updatedAt']
-const changeKeys = ['id', 'goalId', 'effectiveDate', 'previousDates', 'nextDates', 'updatedAt']
+const changeKeys = ['id', 'goalId', 'effectiveDate', 'previousDates', 'nextDates', 'updatedAt', 'previousTitle', 'nextTitle']
 
 function onlyKeys(value: Record<string, unknown>, keys: string[]) {
   return Object.keys(value).every(key => keys.includes(key))
@@ -33,6 +34,12 @@ function validGoal(value: unknown): value is Goal {
     !Array.isArray(value.addedDates) || !Array.isArray(value.excludedDates) ||
     !safeTime(value.createdAt) || !safeTime(value.updatedAt) ||
     typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 0) return false
+  if ((value.deletedAt !== undefined && (!safeTime(value.deletedAt) || value.deletedAt > value.updatedAt)) ||
+      (value.restoredAt !== undefined && (!safeTime(value.restoredAt) || value.restoredAt > value.updatedAt ||
+        (typeof value.deletedAt === 'number' && value.restoredAt > value.deletedAt)))) return false
+  const lifecycle = value.deletedAt !== undefined || value.restoredAt !== undefined
+  if (lifecycle ? typeof value.lifecycleRevision !== 'number' || !Number.isSafeInteger(value.lifecycleRevision) ||
+    value.lifecycleRevision < 1 || value.lifecycleRevision > value.revision : value.lifecycleRevision !== undefined) return false
   if (value.scheduledDates[0] < value.startDate || value.scheduledDates.at(-1)! > value.endDate) return false
   if ((Date.parse(value.endDate) - Date.parse(value.startDate)) / 86_400_000 >= GOAL_MAX_DAYS) return false
   try {
@@ -40,7 +47,7 @@ function validGoal(value: unknown): value is Goal {
       addedDates: value.addedDates, excludedDates: value.excludedDates })
   } catch { return false }
   return value.status === 'active' ? value.archivedOn === undefined :
-    value.status === 'archived' && isGoalDate(value.archivedOn) && value.archivedOn === goalDate(value.updatedAt)
+    value.status === 'archived' && isGoalDate(value.archivedOn) && value.archivedOn <= goalDate(value.updatedAt)
 }
 
 function validCheck(value: unknown): value is GoalCheck {
@@ -52,6 +59,8 @@ function validChange(value: unknown): value is GoalScheduleChange {
   if (!isObject(value) || !onlyKeys(value, changeKeys) || !text(value.id) || !text(value.goalId) ||
     !isGoalDate(value.effectiveDate) || !safeTime(value.updatedAt) || value.effectiveDate !== goalDate(value.updatedAt) ||
     !orderedDates(value.previousDates) || !orderedDates(value.nextDates)) return false
+  if ((value.previousTitle !== undefined || value.nextTitle !== undefined) &&
+      (!text(value.previousTitle, 120) || !text(value.nextTitle, 120) || value.previousTitle === value.nextTitle)) return false
   const date = value.effectiveDate
   const past = value.previousDates.filter(item => item <= date)
   const nextPast = value.nextDates.filter(item => item <= date)
@@ -78,8 +87,13 @@ export function validGoalData(value: unknown): value is GoalData {
   for (const change of value.goalScheduleChanges) {
     if (!validChange(change)) return false
     const goal = goals.get(change.goalId)
-    if (!goal || (goal.record.archivedOn && change.effectiveDate > goal.record.archivedOn) || changes.has(change.id)) return false
+    if (!goal || (goal.record.archivedOn && change.effectiveDate > goal.record.archivedOn &&
+      (!change.nextTitle || !sameDates(change.previousDates, change.nextDates))) || changes.has(change.id)) return false
     changes.add(change.id)
   }
   return true
+}
+
+function sameDates(first: readonly string[], second: readonly string[]) {
+  return first.length === second.length && first.every((date, index) => date === second[index])
 }

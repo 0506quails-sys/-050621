@@ -128,15 +128,12 @@ button.back-button { padding-inline: 12px; }
 .app-footer summary { cursor: pointer; padding-block: .75rem; }
 .update-panel { margin-bottom: 1rem; }
 
-.wallet-summary, .record-scores {
+.record-scores {
   display: flex;
   flex-wrap: wrap;
   gap: .5rem 1rem;
   align-items: center;
 }
-.wallet-summary { justify-content: space-between; }
-.wallet-summary > div { min-width: 0; }
-.wallet-summary h2 { margin: 0; }
 .reward-goal, .reward-items, .opponent-notice { overflow-wrap: anywhere; }
 .reward-goal { margin-bottom: .5rem; }
 .reward-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
@@ -195,27 +192,5 @@ textarea, .time-fields input, .reward-form input { background: #fffdf6; border-c
 .app-footer { width: min(100% - 2rem, 63rem); }
 .opponent-race { background: #e9f1e8; }
 .subject { color: var(--sea); }
-.home-dashboard { display: grid; align-items: stretch; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr); gap: 1rem; }
-.home-dashboard .panel { margin: 0; }
-.home-side { display: grid; align-content: start; gap: 1rem; }
-.home-side .goal-panel-heading button { padding-inline: .7rem; }
-.home-landscape {
-  position: relative; isolation: isolate; overflow: hidden; min-height: clamp(250px, 32vw, 330px);
-  display: flex; align-items: end; background: #315b49;
-}
-.home-landscape img { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: center; }
-.home-landscape::after { content: ""; position: absolute; inset: 26% 0 0; z-index: -1; background: linear-gradient(transparent, #142e25e8); }
-.home-landscape-title, .home-race { display: flex; align-items: center; justify-content: space-between; gap: .65rem 1rem; flex-wrap: wrap; }
-.home-landscape-title { width: 100%; }
-.home-landscape-title h2 { color: #fffaf0; font-size: clamp(1.55rem, 3vw, 2.3rem); margin-bottom: 0; letter-spacing: -.04em; }
-.home-landscape-title p { color: #fffaf0; margin: .05rem 0 0; }
-.home-landscape-title button.primary { background: #fff9e7; color: var(--forest); border-color: #fff9e7; }
-.home-race { background: #e9eee2; }
-.home-race h2, .home-race p { margin: 0; }
-.study-heading { margin-top: 2rem; align-items: center; }
-.study-heading h1 { scroll-margin-top: 1rem; }
+.study-heading { margin-top: 1rem; align-items: center; }
 .resting-main { max-width: none; padding-top: 12px; }
-@media (max-width: 720px) {
-  .home-dashboard { grid-template-columns: 1fr; }
-  .home-landscape { min-height: 240px; }
-}

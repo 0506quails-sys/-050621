@@ -35,7 +35,8 @@ export function validateBackup(raw: unknown): ValidatedBackup {
     invalid('appIdentifier', '풀이 노트에서 내보낸 데이터 백업 JSON을 선택하세요.')
   }
   const version = raw.backupFormatVersion
-  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6 && version !== 7 && version !== 8) {
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 &&
+      version !== 6 && version !== 7 && version !== 8 && version !== 9) {
     invalid('backupFormatVersion', '지원하지 않는 백업 버전입니다. 백업을 만든 앱의 버전을 확인하세요.')
   }
   const envelope = fields(raw, [
@@ -114,8 +115,12 @@ export function validateBackup(raw: unknown): ValidatedBackup {
       invalid('data.creatures', '생물과 분양 포인트 기록이 일치하지 않습니다.')
     }
   }
-  if (version >= 5 && !validGoalData(data)) {
-    invalid('data.goals', '장기 목표, 실천 체크 또는 일정 변경 이력이 올바르지 않습니다.')
+  if (version >= 5) {
+    if (!validGoalData(data)) invalid('data.goals', '장기 목표, 실천 체크 또는 일정 변경 이력이 올바르지 않습니다.')
+    if (version < 9 && (data.goals.some(goal => goal.deletedAt !== undefined || goal.restoredAt !== undefined) ||
+      data.goalScheduleChanges.some(change => change.previousTitle !== undefined))) {
+      invalid('data.goals', '목표의 삭제·복원 상태와 이름 변경 이력은 백업 v9 이상에서 읽을 수 있습니다.')
+    }
   }
   const counts = ['stores', 'problemSetCount', 'appSettingsCount']
   if (version >= 2) counts.push('raceSessionCount')

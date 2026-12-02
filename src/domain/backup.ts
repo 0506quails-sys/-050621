@@ -56,6 +56,7 @@ export interface RestorePlan {
   creatureAdditions: Creature[]
   creatureKept: number
   goalAdditions: Goal[]
+  goalDeletions: Goal[]
   goalCheckAdditions: GoalCheck[]
   goalScheduleChangeAdditions: GoalScheduleChange[]
   goalKept: number
@@ -79,7 +80,7 @@ export interface RestoreResult {
   races: { added: number; replaced: number; identical: number; kept: number }
   rewards?: { added: number; kept: number }
   creatures?: { added: number; kept: number }
-  goals?: { added: number; kept: number; checksAdded?: number; scheduleChangesAdded?: number }
+  goals?: { added: number; kept: number; deleted?: number; checksAdded?: number; scheduleChangesAdded?: number }
   completedAt: string
 }
 
@@ -116,7 +117,7 @@ export function planRestore(backup: ValidatedBackup, snapshot: BackupData): Rest
   const byId = new Map(snapshot.problemSets.map(record => [record.id, record]))
   const plan: RestorePlan = { backup, snapshot, additions: [], identicalCount: 0, conflicts: [], raceAdditions: [], raceIdenticalCount: 0, raceConflicts: [],
     candidateAdditions: [], candidateIdentical: 0, candidateKept: 0, rewardAdditions: [], rewardKept: 0, rewardConflict: false, creatureAdditions: [], creatureKept: 0,
-    goalAdditions: [], goalCheckAdditions: [], goalScheduleChangeAdditions: [], goalKept: 0 }
+    goalAdditions: [], goalDeletions: [], goalCheckAdditions: [], goalScheduleChangeAdditions: [], goalKept: 0 }
   for (const incoming of backup.envelope.data.problemSets) {
     const current = byId.get(incoming.id)
     if (!current) plan.additions.push(incoming)
@@ -170,7 +171,16 @@ function mergeGoals(plan: RestorePlan) {
     if (!current) plan.goalAdditions.push(goal)
     else if (!sameStoredValue(current, goal)) {
       conflicted.add(goal.id)
-      plan.goalKept++
+      const currentLifecycle = current.deletedAt ?? current.restoredAt ?? -1
+      if (goal.deletedAt !== undefined && current.revision < Number.MAX_SAFE_INTEGER &&
+          goal.createdAt === current.createdAt && goal.opponentName === current.opponentName &&
+          (goal.deletedAt > currentLifecycle || (goal.deletedAt === currentLifecycle &&
+            (goal.lifecycleRevision ?? -1) > (current.lifecycleRevision ?? -1)))) {
+        // Only merge the deletion. Preserve this profile's schedule, history and checks.
+        plan.goalDeletions.push({ ...current, deletedAt: goal.deletedAt, lifecycleRevision: goal.lifecycleRevision,
+          updatedAt: Math.max(current.updatedAt, goal.deletedAt),
+          revision: Math.max(current.revision + 1, goal.revision) })
+      } else plan.goalKept++
     }
   }
   const checkKey = (check: GoalCheck) => JSON.stringify([check.goalId, check.date])

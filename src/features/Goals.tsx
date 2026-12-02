@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { addDays, editedSchedule, goalDayStatus, goalMetrics, goalWeekday, scheduleDates,
+import { addDays, editedSchedule, goalDayStatus, goalMetrics, goalWeekday, isTodayGoal, scheduleDates,
   type Goal, type GoalCheck, type GoalData, type GoalScheduleInput } from '../domain/goals'
 import { storageMessage } from '../storage/repository'
 import './goals.css'
@@ -15,9 +15,12 @@ interface GoalActions {
 
 interface GoalScreenProps extends GoalActions {
   goalId?: string
+  visible?: boolean
   onCreate: (title: string, schedule: GoalScheduleInput, previewDate: string) => Promise<void>
-  onEdit: (goal: Goal, schedule: GoalScheduleInput, previewDate: string) => Promise<void>
+  onEdit: (goal: Goal, title: string, schedule: GoalScheduleInput, previewDate: string) => Promise<void>
   onArchive: (goal: Goal) => Promise<void>
+  onDelete: (goal: Goal) => Promise<void>
+  onRestore: (goal: Goal) => Promise<void>
   onHome: () => void
   onDirty: (dirty: boolean) => void
 }
@@ -44,29 +47,26 @@ function TodayCheck({ goal, checks, today, writing, onCheck }: {
   writing: boolean
   onCheck: GoalActions['onCheck']
 }) {
-  const [error, setError] = useState('')
   const pending = useRef(false)
-  const completed = checks.some(check => check.date === today && check.completed)
-  if (goal.status !== 'active' || !goal.scheduledDates.includes(today)) return null
+  const completed = goalDayStatus(goal, checks, today, today) === '완료'
+  if (!isTodayGoal(goal, today)) return null
 
   async function toggle() {
     if (pending.current || writing) return
     pending.current = true
-    setError('')
     try { await onCheck(goal, !completed) }
-    catch (cause) { setError(goalError(cause)) }
     finally { pending.current = false }
   }
 
   return <div className="goal-check">
+    <p className={completed ? 'goal-today-done' : 'muted'} role="status">{completed ? '오늘 완료' : '오늘 예정'}</p>
     <button type="button" className={completed ? undefined : 'primary'} disabled={writing}
       onClick={() => void toggle()}>{completed ? '완료 취소' : '완료 체크'}</button>
-    {error && <p role="alert" className="error">{error}</p>}
   </div>
 }
 
 export function GoalHome({ data, today, writing, goalsError, onList, onDetail, onCheck }: GoalActions & { onList: () => void }) {
-  const goals = data?.goals.filter(goal => goal.status === 'active' && goal.scheduledDates.includes(today))
+  const goals = data?.goals.filter(goal => isTodayGoal(goal, today))
   return <section className="panel goal-home" aria-labelledby="today-goals">
     <div className="goal-panel-heading">
       <div><h2 id="today-goals">오늘 할 목표</h2><p className="muted">{today} · 한국 시간</p></div>
@@ -77,11 +77,8 @@ export function GoalHome({ data, today, writing, goalsError, onList, onDetail, o
       <ul className="goal-simple-list">{goals.map(goal => {
         const checks = data?.goalChecks.filter(check => check.goalId === goal.id) ?? []
         return <li key={goal.id}>
-          <div>
-            <button type="button" className="plain" disabled={writing} onClick={() => onDetail(goal.id)}>{goal.title}</button>
-            <p className="muted">{goalDayStatus(goal, checks, today, today)}</p>
-          </div>
-          <TodayCheck goal={goal} checks={checks} today={today} writing={writing} onCheck={onCheck} />
+          <button type="button" className="plain" disabled={writing} onClick={() => onDetail(goal.id)}>{goal.title}</button>
+          <TodayCheck key={today} goal={goal} checks={checks} today={today} writing={writing} onCheck={onCheck} />
         </li>
       })}</ul>}
   </section>
@@ -91,9 +88,9 @@ function defaultSchedule(today: string): GoalScheduleInput {
   return { startDate: today, endDate: addDays(today, 27), weekdays: [], addedDates: [], excludedDates: [] }
 }
 
-function existingSchedule(goal: Goal, today: string): GoalScheduleInput {
+function existingSchedule(goal: Goal): GoalScheduleInput {
   return { startDate: goal.startDate, endDate: goal.endDate, weekdays: goal.weekdays,
-    addedDates: goal.addedDates.filter(date => date > today), excludedDates: goal.excludedDates.filter(date => date > today) }
+    addedDates: goal.addedDates, excludedDates: goal.excludedDates }
 }
 
 type Editor = { kind: 'create' } | { kind: 'edit'; goal: Goal }
@@ -126,27 +123,30 @@ function Exceptions({ title, label, action, date, dates, today, startDate, endDa
   </div>
 }
 
-function ScheduleEditor({ editor, today, currentRevision, writing, onCreate, onEdit, onCancel, onSaved }: {
+function ScheduleEditor({ editor, today, currentRevision, writing, visible, onCreate, onEdit, onCancel, onSaved }: {
   editor: Editor
   today: string
   currentRevision?: number
   writing: boolean
+  visible: boolean
   onCreate: GoalScreenProps['onCreate']
   onEdit: GoalScreenProps['onEdit']
   onCancel: () => void
   onSaved: () => void
 }) {
   const original = editor.kind === 'edit' ? editor.goal : undefined
-  const [title, setTitle] = useState('')
-  const [schedule, setSchedule] = useState(() => original ? existingSchedule(original, today) : defaultSchedule(today))
+  const [title, setTitle] = useState(original?.title ?? '')
+  const [schedule, setSchedule] = useState(() => original ? existingSchedule(original) : defaultSchedule(today))
   const [addition, setAddition] = useState('')
   const [exclusion, setExclusion] = useState('')
   const [preview, setPreview] = useState<Preview>()
   const [error, setError] = useState('')
   const pending = useRef(false)
   const previewRef = useRef<HTMLElement>(null)
+  const editorTitle = useRef<HTMLHeadingElement>(null)
   const stale = original !== undefined && currentRevision !== original.revision
 
+  useEffect(() => { if (visible) editorTitle.current?.focus() }, [visible])
   useEffect(() => { if (preview) previewRef.current?.focus() }, [preview])
 
   function update(next: GoalScheduleInput) {
@@ -182,7 +182,7 @@ function ScheduleEditor({ editor, today, currentRevision, writing, onCreate, onE
     setError('')
     setPreview(undefined)
     try {
-      if (!original && !title.trim()) throw new Error('목표명을 입력하세요.')
+      if (!title.trim()) throw new Error('목표명을 입력하세요.')
       const dates = original ? editedSchedule(original, schedule, today) : scheduleDates(schedule)
       if (dates.length === 0) throw new Error('실천 예정일을 한 날짜 이상 정하세요.')
       if (original) {
@@ -199,45 +199,49 @@ function ScheduleEditor({ editor, today, currentRevision, writing, onCreate, onE
     setError('')
     pending.current = true
     try {
-      if (original) await onEdit(original, schedule, preview.date)
+      if (original) await onEdit(original, title.trim(), schedule, preview.date)
       else await onCreate(title.trim(), schedule, preview.date)
       onSaved()
     } catch (cause) { setError(goalError(cause)) }
     finally { pending.current = false }
   }
 
+  if (!visible) return null
   return <section className="panel goal-editor">
-    <h2>{original ? '미래 일정 수정' : '새 목표 만들기'}</h2>
+    <h2 ref={editorTitle} tabIndex={-1}>{original ? '목표 수정' : '새 목표 만들기'}</h2>
     {original && <p>오늘과 지난 날짜의 일정 및 기록은 그대로 보관됩니다.</p>}
+    {original?.status === 'archived' && <p className="muted">보관한 목표는 제목을 수정할 수 있어요.</p>}
     {stale && <p className="warning" role="alert">다른 화면에서 목표가 바뀌었어요. 수정을 취소하고 최신 일정으로 다시 열어 주세요.</p>}
     {error && <p className="error" role="alert">{error}</p>}
-    <form className="goal-form" onSubmit={checkSchedule}>
+    <form className="goal-form" noValidate onSubmit={checkSchedule}>
       <fieldset disabled={writing || stale}>
-        {!original && <label>목표명<input type="text" value={title} maxLength={120} required
-          onChange={event => { setTitle(event.target.value); setError(''); setPreview(undefined) }} /></label>}
-        <div className="goal-period">
-          <label>시작일<input type="date" value={schedule.startDate} min={original ? addDays(today, 1) : undefined}
-            disabled={!!original && original.startDate <= today} required
-            onChange={event => revisePeriod('startDate', event.target.value)} /></label>
-          <label>종료일<input type="date" value={schedule.endDate} min={original && schedule.startDate < today ? today : schedule.startDate} required
-            onChange={event => revisePeriod('endDate', event.target.value)} /></label>
-        </div>
-        <fieldset className="goal-weekdays">
-          <legend>반복 요일</legend>
-          <div className="actions">{week.map(({ day, label }) => <label key={day}>
-            <input type="checkbox" checked={schedule.weekdays.includes(day)} onChange={event => update({ ...schedule,
-              weekdays: event.target.checked ? [...schedule.weekdays, day] : schedule.weekdays.filter(item => item !== day),
-            })} />{label}요일
-          </label>)}</div>
+        <label>목표명<input type="text" value={title} maxLength={120} required
+          onChange={event => { setTitle(event.target.value); setError(''); setPreview(undefined) }} /></label>
+        <fieldset disabled={original?.status === 'archived'}>
+          <div className="goal-period">
+            <label>시작일<input type="date" value={schedule.startDate} min={original ? addDays(today, 1) : undefined}
+              disabled={!!original && original.startDate <= today} required
+              onChange={event => revisePeriod('startDate', event.target.value)} /></label>
+            <label>종료일<input type="date" value={schedule.endDate} min={original && schedule.startDate < today ? today : schedule.startDate} required
+              onChange={event => revisePeriod('endDate', event.target.value)} /></label>
+          </div>
+          <fieldset className="goal-weekdays">
+            <legend>반복 요일</legend>
+            <div className="actions">{week.map(({ day, label }) => <label key={day}>
+              <input type="checkbox" checked={schedule.weekdays.includes(day)} onChange={event => update({ ...schedule,
+                weekdays: event.target.checked ? [...schedule.weekdays, day] : schedule.weekdays.filter(item => item !== day),
+              })} />{label}요일
+            </label>)}</div>
+          </fieldset>
+          <div className="goal-period">
+            <Exceptions title="개별 날짜 추가" label="추가 날짜" action="날짜 추가" date={addition}
+              dates={schedule.addedDates.filter(date => date > today)} today={today} startDate={schedule.startDate} endDate={schedule.endDate} setDate={setAddition}
+              onAdd={() => addException(addition, false)} onRemove={date => update({ ...schedule, addedDates: schedule.addedDates.filter(item => item !== date) })} />
+            <Exceptions title="개별 날짜 제외" label="제외 날짜" action="날짜 제외" date={exclusion}
+              dates={schedule.excludedDates.filter(date => date > today)} today={today} startDate={schedule.startDate} endDate={schedule.endDate} setDate={setExclusion}
+              onAdd={() => addException(exclusion, true)} onRemove={date => update({ ...schedule, excludedDates: schedule.excludedDates.filter(item => item !== date) })} />
+          </div>
         </fieldset>
-        <div className="goal-period">
-          <Exceptions title="개별 날짜 추가" label="추가 날짜" action="날짜 추가" date={addition}
-            dates={schedule.addedDates} today={today} startDate={schedule.startDate} endDate={schedule.endDate} setDate={setAddition}
-            onAdd={() => addException(addition, false)} onRemove={date => update({ ...schedule, addedDates: schedule.addedDates.filter(item => item !== date) })} />
-          <Exceptions title="개별 날짜 제외" label="제외 날짜" action="날짜 제외" date={exclusion}
-            dates={schedule.excludedDates} today={today} startDate={schedule.startDate} endDate={schedule.endDate} setDate={setExclusion}
-            onAdd={() => addException(exclusion, true)} onRemove={date => update({ ...schedule, excludedDates: schedule.excludedDates.filter(item => item !== date) })} />
-        </div>
         <div className="actions goal-form-actions">
           <button type="submit" className="primary">{original ? '변경 미리보기' : '예정일 미리보기'}</button>
         </div>
@@ -266,8 +270,9 @@ function Calendar({ goal, checks, today }: { goal: Goal; checks: GoalCheck[]; to
   const first = goal.startDate.slice(0, 7) + '-01'
   const last = goal.endDate.slice(0, 7) + '-01'
   const clamp = (date: string) => date < first ? first : date > last ? last : date
-  const [viewedMonth, setViewedMonth] = useState(() => clamp((goal.archivedOn ?? today).slice(0, 7) + '-01'))
-  const month = clamp(viewedMonth)
+  const [viewedMonth, setViewedMonth] = useState<string>()
+  const currentMonth = clamp((goal.archivedOn ?? today).slice(0, 7) + '-01')
+  const month = viewedMonth ? clamp(viewedMonth) : currentMonth
   const next = addDays(month, 32).slice(0, 7) + '-01'
   const firstMonday = addDays(month, -((goalWeekday(month) + 6) % 7))
   const weeks = []
@@ -280,8 +285,11 @@ function Calendar({ goal, checks, today }: { goal: Goal; checks: GoalCheck[]; to
     <div className="goal-panel-heading">
       <h2>실천 달력</h2>
       <div className="actions">
-        <button type="button" disabled={month <= first} onClick={() => setViewedMonth(addDays(month, -1).slice(0, 7) + '-01')}>이전 달</button>
-        <button type="button" disabled={month >= last} onClick={() => setViewedMonth(next)}>다음 달</button>
+        <button type="button" disabled={month <= first} onClick={() => {
+          const previous = addDays(month, -1).slice(0, 7) + '-01'
+          setViewedMonth(previous === currentMonth ? undefined : previous)
+        }}>이전 달</button>
+        <button type="button" disabled={month >= last} onClick={() => setViewedMonth(next === currentMonth ? undefined : next)}>다음 달</button>
       </div>
     </div>
     <table className="goal-calendar">
@@ -298,40 +306,137 @@ function Calendar({ goal, checks, today }: { goal: Goal; checks: GoalCheck[]; to
   </section>
 }
 
-export function GoalScreen({ data, today, writing, goalsError, goalId, onDetail, onCheck, onCreate, onEdit,
-  onArchive, onHome, onDirty }: GoalScreenProps) {
+function DeleteGoalDialog({ goal, writing, onCancel, onConfirm }: {
+  goal: Goal
+  writing: boolean
+  onCancel: () => void
+  onConfirm: () => Promise<void>
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+  const pending = useRef(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    cancel.current?.focus()
+    return () => { element?.close() }
+  }, [])
+
+  async function confirm() {
+    if (writing || pending.current) return
+    pending.current = true
+    setError('')
+    try { await onConfirm() }
+    catch (cause) { setError(goalError(cause)) }
+    finally { pending.current = false }
+  }
+
+  return <dialog className="goal-delete-dialog" ref={dialog} aria-labelledby="goal-delete-title" onCancel={event => {
+    event.preventDefault()
+    if (!pending.current && !writing) onCancel()
+  }}>
+    <h2 id="goal-delete-title">목표 삭제</h2>
+    <p><strong>{goal.title}</strong> 목표를 삭제할까요?</p>
+    <p>일정과 실천 기록은 보존됩니다. 삭제한 목표에서 복원할 수 있어요.</p>
+    {error && <p role="alert" className="error">{error}</p>}
+    <div className="actions">
+      <button type="button" className="goal-danger" disabled={writing} onClick={() => void confirm()}>삭제 확인</button>
+      <button type="button" disabled={writing} ref={cancel} onClick={onCancel}>취소</button>
+    </div>
+  </dialog>
+}
+
+function Timeline({ goal, metrics }: { goal: Goal; metrics: ReturnType<typeof goalMetrics> }) {
+  if (goal.status === 'archived') return <p className="muted">보관일의 진행률이에요.</p>
+  return <div className="goal-milestone" aria-live="polite">
+    {metrics.nextIncreaseDate ? <>
+      {metrics.ended === 0 && <p>첫 예정일이 끝나면 진행돼요</p>}
+      <p>다음 진행 · <time dateTime={`${metrics.nextIncreaseDate}T00:00:00+09:00`}>{metrics.nextIncreaseDate} 00:00</time> (한국 시간)</p>
+    </> : <p>전체 일정 종료</p>}
+  </div>
+}
+
+export function GoalScreen({ data, today, writing, goalsError, goalId, visible = true, onDetail, onCheck, onCreate, onEdit,
+  onArchive, onDelete, onRestore, onHome, onDirty }: GoalScreenProps) {
   const [editor, setEditor] = useState<Editor>()
   const [archive, setArchive] = useState<Goal>()
+  const [deleting, setDeleting] = useState<{ goal: Goal; fromId?: string }>()
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>()
-  const archiving = useRef(false)
+  const changing = useRef(false)
   const goal = data?.goals.find(item => item.id === goalId)
   const checks = data?.goalChecks.filter(check => check.goalId === goalId) ?? []
-  const editorVisible = editor !== undefined && (editor.kind === 'create' ? !goalId : editor.goal.id === goalId)
+  const editorVisible = visible && editor !== undefined && (editor.kind === 'create' ? !goalId : editor.goal.id === goalId)
+  const deleteVisible = visible && deleting !== undefined && deleting.fromId === goalId
 
-  useEffect(() => { onDirty(Boolean(editor || archive)) }, [editor, archive, onDirty])
+  useEffect(() => { onDirty(Boolean(editor || archive || deleteVisible)) }, [editor, archive, deleteVisible, onDirty])
+  useEffect(() => { if (!deleteVisible) setDeleting(undefined) }, [deleteVisible])
 
   function openEditor(next: Editor) {
     if (editor && !window.confirm('작성 중인 목표 일정이 있어요. 취소하고 새로 열까요?')) return
     setFeedback(undefined)
     setEditor(next)
+    if (next.kind === 'edit' && goalId !== next.goal.id) onDetail(next.goal.id)
   }
 
-  async function saveArchive() {
-    if (!archive || archiving.current || writing) return
-    archiving.current = true
+  function openDelete(item: Goal) {
+    setFeedback(undefined)
+    setDeleting({ goal: item, fromId: goalId })
+  }
+
+  async function saveDelete(item: Goal) {
+    await onDelete(item)
+    if (editor?.kind === 'edit' && editor.goal.id === item.id) setEditor(undefined)
+    if (archive?.id === item.id) setArchive(undefined)
+    setDeleting(undefined)
+    setFeedback({ text: '목표를 삭제했어요.' })
+  }
+
+  async function changeGoal(item: Goal, kind: 'archive' | 'restore') {
+    if (changing.current || writing) return
+    changing.current = true
     setFeedback(undefined)
     try {
-      await onArchive(archive)
-      if (editor?.kind === 'edit' && editor.goal.id === archive.id) setEditor(undefined)
-      setArchive(undefined)
-      setFeedback({ text: '목표를 보관했어요.' })
+      if (kind === 'archive') {
+        await onArchive(item)
+        if (editor?.kind === 'edit' && editor.goal.id === item.id) setEditor(undefined)
+        setArchive(undefined)
+      } else await onRestore(item)
+      setFeedback({ text: kind === 'archive' ? '목표를 보관했어요.' : '목표를 복원했어요.' })
     } catch (cause) { setFeedback({ text: goalError(cause), error: true }) }
-    finally { archiving.current = false }
+    finally { changing.current = false }
   }
 
-  const metrics = goal && goalMetrics(goal, checks, today)
+  function actions(item: Goal) {
+    return <div className="actions" role="group" aria-label={`${item.title} 관리`}>
+      {item.deletedAt === undefined ? <>
+        {!(editorVisible && goalId === item.id) &&
+          <button type="button" disabled={writing} onClick={() => openEditor({ kind: 'edit', goal: item })}>수정</button>}
+        <button type="button" disabled={writing} onClick={() => openDelete(item)}>삭제</button>
+        {goalId === item.id && item.status === 'active' && archive?.id !== item.id &&
+          <button type="button" disabled={writing} onClick={() => { setArchive(item); setFeedback(undefined) }}>목표 보관</button>}
+      </> : <button type="button" disabled={writing} onClick={() => void changeGoal(item, 'restore')}>복원</button>}
+    </div>
+  }
+
+  function goalRow(item: Goal) {
+    const period = item.deletedAt !== undefined ? ' · 삭제됨' : item.status === 'archived' ? ' · 보관됨' :
+      item.endDate < today ? ' · 기간 종료' : ''
+    return <li key={item.id} className="panel">
+      <div>
+        <button type="button" className="plain" disabled={writing} onClick={() => onDetail(item.id)}>{item.title}</button>
+        <p className="muted">{item.startDate} ~ {item.endDate} · {item.opponentName}{period}</p>
+      </div>
+      {actions(item)}
+    </li>
+  }
+
+  const metrics = goal && goal.deletedAt === undefined ? goalMetrics(goal, checks, today) : undefined
   const changes = data?.goalScheduleChanges.filter(change => change.goalId === goalId)
     .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
+  const savedGoals = data?.goals.filter(item => item.deletedAt === undefined) ?? []
+  const deletedGoals = data?.goals.filter(item => item.deletedAt !== undefined) ?? []
   return <div className="goal-screen">
     <div className="goal-panel-heading">
       <h1>{goal?.title ?? '장기 목표 경쟁'}</h1>
@@ -341,15 +446,27 @@ export function GoalScreen({ data, today, writing, goalsError, goalId, onDetail,
     {goalsError ? <p className="error" role="alert">{goalsError}</p> : !data ? <p role="status">목표를 불러오는 중…</p> :
       !goalId ? <>
         {!editorVisible && <button type="button" className="primary" disabled={writing} onClick={() => openEditor({ kind: 'create' })}>새 목표</button>}
-        {data.goals.length === 0 && !editorVisible && <p>저장된 목표가 없어요.</p>}
-        <ul className="goal-simple-list">{data.goals.map(item => <li key={item.id} className="panel">
-          <div>
-            <button type="button" className="plain" disabled={writing} onClick={() => onDetail(item.id)}>{item.title}</button>
-            <p className="muted">{item.startDate} ~ {item.endDate} · {item.opponentName}{item.status === 'archived' ? ' · 보관됨' : ''}</p>
+        {savedGoals.length === 0 && !editorVisible && <p>저장된 목표가 없어요.</p>}
+        <ul className="goal-simple-list">{savedGoals.map(goalRow)}</ul>
+        {deletedGoals.length > 0 && <details className="goal-deleted-list">
+          <summary>삭제한 목표</summary>
+          <ul className="goal-simple-list">{deletedGoals.map(goalRow)}</ul>
+        </details>}
+      </> : goal && goal.deletedAt !== undefined ? <section className="panel">
+        <p>삭제된 목표입니다. 복원하면 이전 일정과 실천 기록을 다시 볼 수 있어요.</p>
+        {actions(goal)}
+      </section> : goal && metrics ? <>
+        <p className="intro">{goal.startDate} ~ {goal.endDate} · 한국 시간{goal.status === 'archived' ? ' · 보관됨' :
+          metrics.periodEnded ? ' · 기간 종료' : ''}</p>
+        {actions(goal)}
+        {archive?.id === goal.id && <section className="panel" aria-labelledby="goal-archive-title">
+          <h2 id="goal-archive-title">목표를 보관할까요?</h2>
+          <p>보관하면 이후 체크가 마감되고 지금까지의 일정과 기록이 남아요.</p>
+          <div className="actions">
+            <button type="button" className="primary" disabled={writing} onClick={() => void changeGoal(archive, 'archive')}>보관 확인</button>
+            <button type="button" disabled={writing} onClick={() => setArchive(undefined)}>취소</button>
           </div>
-        </li>)}</ul>
-      </> : goal && metrics ? <>
-        <p className="intro">{goal.startDate} ~ {goal.endDate} · 한국 시간{goal.status === 'archived' ? <> · <span>보관됨</span></> : ''}</p>
+        </section>}
         <section className="panel">
           <h2>경쟁자 {goal.opponentName}</h2>
           <dl className="restore-totals">
@@ -360,36 +477,27 @@ export function GoalScreen({ data, today, writing, goalsError, goalId, onDetail,
           </dl>
           <progress className="race-progress" aria-label="예정일 경과" value={metrics.progress} max={100} />
           <p className="muted">경쟁자 진행률은 마감된 예정일의 비율이에요. 실제 학습 분량의 완료율과는 별개예요.</p>
+          <Timeline goal={goal} metrics={metrics} />
           <TodayCheck key={`${goal.id}:${today}`} goal={goal} checks={checks} today={today} writing={writing} onCheck={onCheck} />
         </section>
-        {goal.status === 'active' && <div className="actions">
-          {!editorVisible && goal.endDate > today && <button type="button" disabled={writing}
-            onClick={() => openEditor({ kind: 'edit', goal })}>미래 일정 수정</button>}
-          {archive?.id !== goal.id && <button type="button" disabled={writing} onClick={() => { setArchive(goal); setFeedback(undefined) }}>목표 보관</button>}
-        </div>}
-        {archive?.id === goal.id && <section className="panel" aria-labelledby="goal-archive-title">
-          <h2 id="goal-archive-title">목표를 보관할까요?</h2>
-          <p>보관하면 이후 체크가 마감되고 지금까지의 일정과 기록이 남아요.</p>
-          <div className="actions">
-            <button type="button" className="primary" disabled={writing} onClick={() => void saveArchive()}>보관 확인</button>
-            <button type="button" disabled={writing} onClick={() => setArchive(undefined)}>취소</button>
-          </div>
-        </section>}
         <Calendar key={goal.id} goal={goal} checks={checks} today={today} />
         {!!changes?.length && <section className="panel">
           <h2>일정 변경 이력</h2>
           <ul>{changes.map(change => <li key={change.id}>
             <time dateTime={change.effectiveDate}>{change.effectiveDate}</time>
             {' · '}{change.previousDates.length}일 → {change.nextDates.length}일
+            {change.previousTitle && change.nextTitle && change.previousTitle !== change.nextTitle &&
+              <> · {change.previousTitle} → {change.nextTitle}</>}
           </li>)}</ul>
         </section>}
       </> : <p role="status">이 목표를 찾을 수 없어요.</p>}
-    <div hidden={!data || !!goalsError || !editorVisible}>
-      {editor && <ScheduleEditor key={editor.kind === 'create' ? 'create' : editor.goal.id} editor={editor} today={today}
-        currentRevision={editor.kind === 'edit' ? data?.goals.find(item => item.id === editor.goal.id)?.revision : undefined}
-        writing={writing} onCreate={onCreate} onEdit={onEdit}
-        onCancel={() => setEditor(undefined)}
-        onSaved={() => { setEditor(undefined); setFeedback({ text: '목표 일정을 저장했어요.' }) }} />}
-    </div>
+    {deleteVisible && <DeleteGoalDialog key={deleting.goal.id} goal={deleting.goal} writing={writing}
+      onCancel={() => setDeleting(undefined)} onConfirm={() => saveDelete(deleting.goal)} />}
+    {editor && <ScheduleEditor key={editor.kind === 'create' ? 'create' : `${editor.goal.id}:${editor.goal.revision}`}
+      editor={editor} today={today} visible={!!data && !goalsError && editorVisible}
+      currentRevision={editor.kind === 'edit' ? data?.goals.find(item => item.id === editor.goal.id)?.revision : undefined}
+      writing={writing} onCreate={onCreate} onEdit={onEdit}
+      onCancel={() => setEditor(undefined)}
+      onSaved={() => { setEditor(undefined); setFeedback({ text: '목표 일정을 저장했어요.' }) }} />}
   </div>
 }
