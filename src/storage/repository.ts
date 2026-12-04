@@ -3,7 +3,7 @@ import { isActive } from '../domain/race'
 import { validCandidate, validRace } from '../validation/race'
 import { createRaceStore, raceRepository, RACES, type RaceRepository } from './races'
 import { afterRead, complete } from './transaction'
-import { planRestore, sameRestoreSnapshot, sameStoredValue, type BackupData, type BackupEnvelope, type RestoreChoices,
+import { goalCheckKey, planRestore, sameRestoreSnapshot, sameStoredValue, type BackupData, type BackupEnvelope, type RestoreChoices,
   type RestoreOutcome, type RestorePlan, type ValidatedBackup } from '../domain/backup'
 import { MANUAL_PROBLEM_RECORD_VERSION, type AnalyzedProblemSet, type ManualProblemInput, type ManualProblemSet,
   type ProblemInput, type ProblemSet, type ProblemTimeSource } from '../domain/problems'
@@ -111,6 +111,7 @@ function migrate(db: IDBDatabase, transaction: IDBTransaction, oldVersion: numbe
   // v7 records the catalog version on new debits. Legacy records remain intact.
   // v8 adds manual templates and count grading to existing stores. Old records keep their shape.
   // v9 adds goal deletion/restore markers and title history. Stored dates and checks remain untouched.
+  // v10 writes actual completion metadata and history into existing goal check keys.
 }
 
 // A persisted UUID uses Web Crypto even on an HTTP origin with getRandomValues only.
@@ -296,15 +297,30 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
         const creatures = transaction.objectStore(CREATURES)
         for (const creature of current.creatureAdditions) creatures.add(creature)
         const mergedGoalRecords = new Map([...data.goals!, ...current.goalAdditions, ...current.goalDeletions].map(goal => [goal.id, goal]))
+        const importedChecks = [...current.goalCheckAdditions, ...current.goalCheckUpdates]
+        const mergedChecks = new Map([...data.goalChecks!, ...importedChecks].map(check => [goalCheckKey(check), check]))
+        const touched = new Map<string, number>()
+        for (const check of importedChecks) {
+          touched.set(check.goalId, Math.max(touched.get(check.goalId) ?? 0, check.updatedAt))
+        }
+        const revisedGoals = data.goals!.flatMap(goal => {
+          const latest = touched.get(goal.id)
+          if (latest === undefined) return []
+          const revised = { ...goal, revision: goal.revision + 1, updatedAt: Math.max(goal.updatedAt, latest) }
+          mergedGoalRecords.set(goal.id, revised)
+          return [revised]
+        })
         const mergedGoals = {
           goals: [...mergedGoalRecords.values()],
-          goalChecks: [...data.goalChecks!, ...current.goalCheckAdditions],
+          goalChecks: [...mergedChecks.values()],
           goalScheduleChanges: [...data.goalScheduleChanges!, ...current.goalScheduleChangeAdditions],
         }
         if (!validGoalData(mergedGoals)) throw new Error('장기 목표와 일정 기록이 맞지 않습니다. 현재 데이터를 유지했습니다.')
         for (const goal of current.goalAdditions) transaction.objectStore(GOALS).add(goal)
         for (const goal of current.goalDeletions) transaction.objectStore(GOALS).put(goal)
+        for (const goal of revisedGoals) transaction.objectStore(GOALS).put(goal)
         for (const check of current.goalCheckAdditions) transaction.objectStore(GOAL_CHECKS).add(check)
+        for (const check of current.goalCheckUpdates) transaction.objectStore(GOAL_CHECKS).put(check)
         for (const change of current.goalScheduleChangeAdditions) transaction.objectStore(GOAL_CHANGES).add(change)
         const candidates = transaction.objectStore(CANDIDATES)
         for (const candidate of current.candidateAdditions) candidates.add(candidate)
@@ -336,7 +352,8 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
           rewards: { added: rewardAdditions.length, kept: current.rewardKept },
           creatures: { added: current.creatureAdditions.length, kept: current.creatureKept },
           goals: { added: current.goalAdditions.length, deleted: current.goalDeletions.length, kept: current.goalKept,
-            checksAdded: current.goalCheckAdditions.length, scheduleChangesAdded: current.goalScheduleChangeAdditions.length },
+            checksAdded: current.goalCheckAdditions.length, checksUpdated: current.goalCheckUpdates.length,
+            scheduleChangesAdded: current.goalScheduleChangeAdditions.length },
           candidates: { added: current.candidateAdditions.length, identical: current.candidateIdentical,
             kept: current.candidateKept },
           races: { added: current.raceAdditions.length, replaced: raceReplacements.length,

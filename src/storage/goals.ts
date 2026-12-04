@@ -1,4 +1,4 @@
-import { GOAL_RULE_VERSION, GOAL_TIME_ZONE, goalDate, goalScheduleEdit, isTodayGoal, scheduleDates,
+import { canChangeLateGoalCheck, GOAL_RULE_VERSION, GOAL_TIME_ZONE, goalDate, goalScheduleEdit, isTodayGoal, scheduleDates,
   type Goal, type GoalCheck, type GoalData, type GoalScheduleChange, type GoalScheduleInput } from '../domain/goals'
 import { sameStoredValue } from '../domain/backup'
 import { birdName } from '../features/opponentNames'
@@ -85,6 +85,31 @@ export function goalRepository(open: () => Promise<IDBDatabase>, createId: () =>
     })
   }
 
+  async function writeCheck(snapshot: Goal, date: string, completed: boolean, late: boolean) {
+    const transaction = (await open()).transaction([GOALS, GOAL_CHECKS], 'readwrite')
+    const goals = transaction.objectStore(GOALS)
+    const checks = transaction.objectStore(GOAL_CHECKS)
+    const goalRequest = goals.get(snapshot.id)
+    const checkRequest = checks.get([snapshot.id, date])
+    return afterRead(transaction, checkRequest, () => {
+      const at = now()
+      const today = goalDate(at)
+      if (!late && date !== today) throw new Error('날짜가 바뀌었어요. 오늘 예정된 목표를 다시 확인하세요.')
+      const goal = writableGoal(goalRequest.result, snapshot.revision, today)
+      if (late) {
+        if (!canChangeLateGoalCheck(goal, date, today)) throw new Error('활성 목표의 지난 예정일만 늦게 완료할 수 있어요.')
+      } else if (!isTodayGoal(goal, date)) throw new Error('오늘 실천할 일정이 없어요.')
+      const previous: GoalCheck | undefined = checkRequest.result
+      if ((previous?.completed ?? false) === completed) return
+      if (late && !completed && previous?.completionKind !== 'late') throw new Error('늦게 완료한 기록만 취소할 수 있어요.')
+      if (previous && at < previous.updatedAt) throw new Error('기기 시각이 마지막 체크보다 빨라요. 시각을 확인하세요.')
+      const history = previous?.history ?? (previous ? [{ completed: previous.completed, at: previous.updatedAt }] : [])
+      checks.put({ goalId: goal.id, date, completed, updatedAt: at, history: [...history, { completed, at }],
+        ...(completed ? { completionKind: late ? 'late' : 'on-time', completedAt: at } : {}) } satisfies GoalCheck)
+      goals.put({ ...goal, revision: goal.revision + 1, updatedAt: Math.max(at, goal.updatedAt) } satisfies Goal)
+    })
+  }
+
   return {
     async goalData(): Promise<GoalData> {
       const transaction = (await open()).transaction(GOAL_STORES, 'readonly')
@@ -116,22 +141,11 @@ export function goalRepository(open: () => Promise<IDBDatabase>, createId: () =>
         return goal
       })
     },
-    async checkGoal(snapshot: Goal, date: string, completed: boolean) {
-      const transaction = (await open()).transaction([GOALS, GOAL_CHECKS], 'readwrite')
-      const goals = transaction.objectStore(GOALS)
-      const checks = transaction.objectStore(GOAL_CHECKS)
-      const goalRequest = goals.get(snapshot.id)
-      const check = checks.get([snapshot.id, date])
-      return afterRead(transaction, check, () => {
-        const at = now()
-        const today = goalDate(at)
-        if (date !== today) throw new Error('날짜가 바뀌었어요. 오늘 예정된 목표를 다시 확인하세요.')
-        const goal = writableGoal(goalRequest.result, snapshot.revision, today)
-        if (!isTodayGoal(goal, date)) throw new Error('오늘 실천할 일정이 없어요.')
-        if ((check.result?.completed ?? false) === completed) return
-        checks.put({ goalId: goal.id, date, completed, updatedAt: at } satisfies GoalCheck)
-        goals.put({ ...goal, revision: goal.revision + 1, updatedAt: Math.max(at, goal.updatedAt) } satisfies Goal)
-      })
+    checkGoal(snapshot: Goal, date: string, completed: boolean) {
+      return writeCheck(snapshot, date, completed, false)
+    },
+    setLateGoalCheck(snapshot: Goal, date: string, completed: boolean) {
+      return writeCheck(snapshot, date, completed, true)
     },
     editGoal,
     archiveGoal(snapshot: Goal) {

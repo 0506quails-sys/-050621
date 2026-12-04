@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { addDays, editedSchedule, goalDate, goalDayStatus, goalEvaluationDate, goalMetrics, goalScheduleEdit, GOAL_RULE_VERSION,
+import { addDays, canChangeLateGoalCheck, editedSchedule, goalDate, goalDayStatus, goalEvaluationDate, goalMetrics, goalScheduleEdit, GOAL_RULE_VERSION,
   GOAL_TIME_ZONE, isGoalDate, isTodayGoal, nextGoalMidnight, scheduleDates, type Goal, type GoalCheck, type GoalScheduleInput } from '../src/domain/goals'
 
 const yearStart = '2026-01-01'
@@ -116,6 +116,43 @@ describe('long-term goal scores', () => {
     expect(goalMetrics(goal, done, '2026-01-09')).toMatchObject({ streak: 3, weekCompleted: 2 })
     expect(goalMetrics(goal, [...done, ...checks('2026-01-09')], '2026-01-09')).toMatchObject({ streak: 4, weekCompleted: 3 })
     expect(goalMetrics(goal, done, '2026-01-10').streak).toBe(0)
+  })
+
+  test('counts a late December 2 completion on December 4 without changing punctual results', () => {
+    const dates = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05']
+    const goal = schedule(dates, { startDate: dates[0], endDate: dates.at(-1)! })
+    const now = Date.parse('2026-12-04T00:15:00+09:00')
+    const today = goalDate(now)
+    const previous = checks(dates[0], dates[2])
+    const late: GoalCheck = { goalId: goal.id, date: dates[1], completed: true, updatedAt: now,
+      completedAt: now, completionKind: 'late', history: [{ completed: true, at: now }] }
+    const before = goalMetrics(goal, previous, today)
+    expect(before).toMatchObject({ totalCompleted: 2, onTimeCompleted: 2, lateCompleted: 0,
+      progress: 60, score: 100 * 2 / 3, streak: 1, weekCompleted: 2 })
+    const withLate = [...previous, late]
+    expect(goalMetrics(goal, withLate, today)).toEqual({ ...before, totalCompleted: 3, lateCompleted: 1 })
+    expect(goalDayStatus(goal, withLate, dates[1], today)).toBe('늦게 완료')
+    expect(goalDayStatus(goal, withLate, today, today)).toBe('오늘 예정')
+    expect(goalDayStatus(goal, withLate, dates[4], today)).toBe('미래 예정')
+    expect(goalDayStatus(goal, withLate, dates[1], dates[2])).toBe('미실천')
+
+    const cancelled: GoalCheck = { goalId: goal.id, date: dates[1], completed: false, updatedAt: now + 1,
+      history: [...late.history!, { completed: false, at: now + 1 }] }
+    expect(goalMetrics(goal, [...previous, cancelled], today)).toEqual(before)
+    expect(goalDayStatus(goal, [...previous, cancelled], dates[1], today)).toBe('미실천')
+  })
+
+  test('only an active goal permits changes to earlier scheduled dates', () => {
+    const today = '2026-12-04'
+    const earlier = '2026-12-02'
+    const future = '2026-12-05'
+    const goal = schedule([earlier, today, future])
+    expect(canChangeLateGoalCheck(goal, earlier, today)).toBe(true)
+    expect(canChangeLateGoalCheck(goal, '2026-12-03', today)).toBe(false)
+    expect(canChangeLateGoalCheck(goal, today, today)).toBe(false)
+    expect(canChangeLateGoalCheck(goal, future, today)).toBe(false)
+    expect(canChangeLateGoalCheck({ ...goal, status: 'archived', archivedOn: today }, earlier, today)).toBe(false)
+    expect(canChangeLateGoalCheck({ ...goal, deletedAt: Date.parse('2026-12-04T09:00:00+09:00') }, earlier, today)).toBe(false)
   })
 
   test('calendar statuses and archived metrics preserve the point when work stopped', () => {

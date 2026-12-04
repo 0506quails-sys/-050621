@@ -185,7 +185,7 @@ test('two tabs persist one check, preview and log future changes, and preserve a
   await button(page, '홈으로').tap()
   const { raw, backup } = await exportBackup(page)
   const { goals, goalChecks, goalScheduleChanges } = backup.data
-  expect(backup.backupFormatVersion).toBe(9)
+  expect(backup.backupFormatVersion).toBe(10)
   expect(goals).toHaveLength(1)
   expect(goals![0]).toMatchObject({
     title: updatedTitle, status: 'archived', archivedOn: '2030-01-03', scheduledDates: ['2030-01-01', '2030-01-02', '2030-01-08'],
@@ -294,7 +294,13 @@ test('failed check stays unchecked, and a named soft deletion survives old and r
   await button(page, '완료 체크').tap()
   await expect(todayList(page).getByText('오늘 완료', { exact: true })).toBeVisible()
   const original = (await exportBackup(page)).backup
-  const old = { ...original, backupFormatVersion: 8, databaseSchemaVersion: 8, appVersion: '0.12.0' }
+  const old = {
+    ...original, backupFormatVersion: 8, databaseSchemaVersion: 8, appVersion: '0.12.0',
+    data: {
+      ...original.data,
+      goalChecks: original.data.goalChecks?.map(({ goalId, date, completed, updatedAt }) => ({ goalId, date, completed, updatedAt })),
+    },
+  }
   await button(page, '학습').tap()
   await button(page, '장기 목표 경쟁').tap()
   const row = page.getByRole('listitem').filter({ has: button(page, title) })
@@ -476,8 +482,151 @@ test.describe('December 2 archived goal report', () => {
     expect(resumed).toMatchObject({ id: archivedId, status: 'active', scheduledDates: schedule.scheduledDates })
     expect(resumed).not.toHaveProperty('archivedOn')
     expect(saved.data.goalChecks?.filter(check => check.goalId === archivedId)).toEqual([
-      previousCheck, { goalId: archivedId, date: today, completed: true, updatedAt: now.getTime() },
+      previousCheck, expect.objectContaining({
+        goalId: archivedId, date: today, completed: true, updatedAt: now.getTime(),
+        completedAt: now.getTime(), completionKind: 'on-time',
+      }),
     ])
     expect(saved.data.goalChecks?.some(check => check.goalId === expiredId)).toBe(false)
   })
+})
+
+test('records Dec 2 late on Dec 4 offline, keeps punctual metrics, and restores the single dated history', async ({ page, context, browser }) => {
+  test.setTimeout(45_000)
+  const previous = new Date('2026-12-03T00:40:00+09:00')
+  const now = new Date('2026-12-04T00:40:00+09:00')
+  const cancelledAt = new Date(now.getTime() + 60_000)
+  const checkedAgainAt = new Date(now.getTime() + 120_000)
+  const title = '12월 실천 기록'
+  const scheduled = '2026-12-02'
+  const today = '2026-12-04'
+  const tomorrow = '2026-12-05'
+  const lateLabel = scheduled + ' 늦게 완료하기'
+  const cancelLabel = scheduled + ' 늦게 완료 취소하기'
+  const past = (tab: Page) => tab.getByRole('region', { name: '지난 예정일', exact: true })
+  const dialog = (tab: Page, name: string) => tab.getByRole('dialog', { name, exact: true })
+  const confirm = (tab: Page) => dialog(tab, '늦게 완료 기록').getByRole('button', { name: '늦게 완료로 기록', exact: true })
+  const noChange = async () => {
+    for (const [label, value] of [['꾸준함 점수', '50점'], ['연속 실천일', '1일'], ['경쟁자 진행률', '50%']]) {
+      await expect(metric(page, label)).toContainText(value)
+    }
+  }
+
+  await setClock(page, previous)
+  await page.goto(appPath)
+  await expect(page.getByText('오프라인 사용 준비됨', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await button(page, '장기 목표 경쟁').tap()
+  await button(page, '새 목표').tap()
+  await page.getByLabel('목표명', { exact: true }).fill(title)
+  await page.getByLabel('시작일', { exact: true }).fill(scheduled)
+  await page.getByLabel('종료일', { exact: true }).fill(tomorrow)
+  for (const name of ['수요일', '목요일', '금요일', '토요일']) {
+    await page.getByRole('checkbox', { name, exact: true }).check()
+  }
+  await button(page, '예정일 미리보기').tap()
+  await button(page, '목표 저장').tap()
+  await heading(page, title).waitFor()
+  const detail = page.url()
+  await button(page, '완료 체크').tap()
+  await expect(day(page, '2026-12-03', '완료')).toBeVisible()
+
+  await returnAt(page, now.toISOString())
+  await expect(day(page, today, '오늘 예정')).toBeVisible()
+  await expect(day(page, tomorrow, '미래 예정').getByRole('button')).toHaveCount(0)
+  await expect(day(page, today, '오늘 예정').getByRole('button')).toHaveCount(0)
+  await expect(day(page, '2026-12-03', '완료').getByRole('button')).toHaveCount(0)
+  await noChange()
+  await expect(metric(page, '전체 완료 횟수')).toContainText('1회')
+  await expect(metric(page, '당일 완료 횟수')).toContainText('1회')
+  await expect(metric(page, '늦게 완료 횟수')).toContainText('0회')
+  await expect(page.getByText('늦게 완료한 실천도 기록돼요. 꾸준함 점수는 예정일에 실천한 기록으로 계산해요.', { exact: true })).toBeVisible()
+
+  await context.setOffline(true)
+  const other = await context.newPage()
+  try {
+    await other.setViewportSize({ width: 390, height: 844 })
+    await setClock(other, now)
+    await other.goto(detail)
+    await day(page, scheduled, '미실천').getByRole('button', { name: lateLabel }).tap()
+    await past(other).getByRole('button', { name: lateLabel }).tap()
+    expect(await other.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    await Promise.all([page, other].map(tab => confirm(tab).evaluate((element: HTMLButtonElement) => {
+      element.click()
+      element.click()
+    })))
+  } finally { await other.close() }
+  await page.reload()
+  await expect(day(page, scheduled, '늦게 완료')).toBeVisible()
+  await expect(past(page).getByText('실제 완료일 ' + today, { exact: true })).toBeVisible()
+  await expect(day(page, today, '오늘 예정')).toBeVisible()
+  await expect(metric(page, '전체 완료 횟수')).toContainText('2회')
+  await expect(metric(page, '당일 완료 횟수')).toContainText('1회')
+  await expect(metric(page, '늦게 완료 횟수')).toContainText('1회')
+  await noChange()
+
+  await button(page, '완료 체크').tap()
+  await expect(day(page, today, '완료')).toBeVisible()
+  await expect(day(page, scheduled, '늦게 완료')).toBeVisible()
+  await button(page, '완료 취소').tap()
+  await expect(day(page, today, '오늘 예정')).toBeVisible()
+  await noChange()
+
+  await past(page).getByRole('button', { name: cancelLabel }).tap()
+  const cancel = dialog(page, '늦게 완료 취소')
+  await cancel.getByRole('button', { name: '취소', exact: true }).tap()
+  await expect(day(page, scheduled, '늦게 완료')).toBeVisible()
+  await returnAt(page, cancelledAt.toISOString())
+  await day(page, scheduled, '늦게 완료').getByRole('button', { name: cancelLabel }).tap()
+  await cancel.getByRole('button', { name: '늦게 완료 취소 확인', exact: true }).tap()
+  await expect(day(page, scheduled, '미실천')).toBeVisible()
+  await expect(metric(page, '전체 완료 횟수')).toContainText('1회')
+  await noChange()
+  await button(page, '홈으로').tap()
+  const { backup: cancelled } = await exportBackup(page)
+  const cancelledChecks = cancelled.data.goalChecks?.filter(check => check.date === scheduled)
+  expect(cancelledChecks).toMatchObject([{
+    completed: false, updatedAt: cancelledAt.getTime(),
+    history: [{ completed: true, at: now.getTime() }, { completed: false, at: cancelledAt.getTime() }],
+  }])
+  expect(cancelledChecks?.[0]).not.toHaveProperty('completedAt')
+  expect(cancelledChecks?.[0]).not.toHaveProperty('completionKind')
+  await page.goto(detail)
+  await returnAt(page, checkedAgainAt.toISOString())
+  await past(page).getByRole('button', { name: lateLabel }).tap()
+  await confirm(page).tap()
+  await expect(day(page, scheduled, '늦게 완료')).toBeVisible()
+  await button(page, '홈으로').tap()
+  const { raw, backup } = await exportBackup(page)
+  const checks = backup.data.goalChecks?.filter(check => check.date === scheduled)
+  expect(checks).toMatchObject([{
+    completed: true, completionKind: 'late', completedAt: checkedAgainAt.getTime(),
+    history: [{ completed: true, at: now.getTime() }, { completed: false, at: cancelledAt.getTime() },
+      { completed: true, at: checkedAgainAt.getTime() }],
+  }])
+
+  const fresh = await browser.newContext({ hasTouch: true, timezoneId: 'UTC' })
+  try {
+    const restored = await fresh.newPage()
+    await setClock(restored, checkedAgainAt)
+    await restored.goto(appPath)
+    await button(restored, '백업·복원').tap()
+    await restoreBackup(restored, raw)
+    await restoreBackup(restored, raw)
+    await restored.goto(detail)
+    await expect(day(restored, scheduled, '늦게 완료')).toBeVisible()
+    await expect(past(restored).getByText('실제 완료일 ' + today, { exact: true })).toBeVisible()
+    await expect(metric(restored, '전체 완료 횟수')).toContainText('2회')
+    await expect(metric(restored, '꾸준함 점수')).toContainText('50점')
+    await button(restored, '목표 보관').tap()
+    await button(restored, '보관 확인').tap()
+    await expect(restored.getByText('보관된 목표', { exact: true })).toBeVisible()
+    await expect(day(restored, scheduled, '늦게 완료')).toBeVisible()
+    await expect(restored.getByRole('button', { name: cancelLabel })).toHaveCount(0)
+    await expect(button(restored, '완료 체크')).toHaveCount(0)
+    await button(restored, '삭제').tap()
+    await dialog(restored, '목표 삭제').getByRole('button', { name: '삭제 확인', exact: true }).tap()
+    await expect(button(restored, '복원')).toBeVisible()
+    await expect(past(restored)).toHaveCount(0)
+    await expect(restored.getByRole('button', { name: cancelLabel })).toHaveCount(0)
+  } finally { await fresh.close() }
 })

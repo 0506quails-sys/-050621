@@ -141,6 +141,39 @@ test('an explicit template restore advances revision once and preserves candidat
   expect((await repo.rewards()).balance).toBe(0)
 })
 
+test('merges a late check and its cancellation once, preserving a newer record from older backup replay', async () => {
+  const db = new IDBFactory()
+  const now = Date.parse('2026-12-04T20:00:00+09:00')
+  const source = createRepository(new IDBFactory(), () => now)
+  const target = createRepository(db, () => now)
+  const goal = await source.createGoal('가상 늦은 실천', {
+    startDate: '2026-12-02', endDate: '2026-12-04', weekdays: [3, 4, 5], addedDates: [], excludedDates: [],
+  })
+  async function importFrom(backup: BackupEnvelope) {
+    return target.restore(await target.preview(validateBackup(backup)), keep)
+  }
+  await importFrom(await source.backup())
+  const original = (await target.goalData()).goals[0]
+  await source.setLateGoalCheck(goal, '2026-12-02', true)
+  const completed = await source.backup()
+  expect(() => validateBackup({ ...completed, backupFormatVersion: 9, databaseSchemaVersion: 9 })).toThrow('v10')
+  await expect(importFrom(completed)).resolves.toMatchObject({ kind: 'complete', result: { goals: { checksAdded: 1 } } })
+  await expect(target.setLateGoalCheck(original, '2026-12-02', false)).rejects.toThrow('다른 화면')
+
+  const checked = (await source.goalData()).goals[0]
+  await source.setLateGoalCheck(checked, '2026-12-02', false)
+  const cancelled = await source.backup()
+  await expect(importFrom(cancelled)).resolves.toMatchObject({ kind: 'complete', result: { goals: { checksUpdated: 1 } } })
+  const merged = await target.goalData()
+  expect(merged.goalChecks).toEqual(cancelled.data.goalChecks)
+  expect(merged.goalChecks).toHaveLength(1)
+  expect(merged.goalChecks[0]).toMatchObject({ date: '2026-12-02', completed: false, history: [{ completed: true, at: now }, { completed: false, at: now }] })
+  await importFrom(completed)
+  await importFrom(cancelled)
+  expect(await target.goalData()).toEqual(merged)
+  expect((await target.rewards()).balance).toBe(0)
+})
+
 test('detects settings changes between plan and execution even if no sets changed', async () => {
   const db = new IDBFactory()
   const first = await testRepository(db)

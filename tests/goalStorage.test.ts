@@ -1,7 +1,7 @@
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { expect, test, vi } from 'vitest'
 import { createRepository, DB_NAME } from '../src/storage/repository'
-import { goalMetrics } from '../src/domain/goals'
+import { goalDayStatus, goalMetrics } from '../src/domain/goals'
 import { validateBackup } from '../src/validation/backup'
 import fixture from './fixtures/stage1-algebra-backup.json'
 
@@ -12,6 +12,10 @@ const end = '2026-12-04'
 const beforeMidnight = Date.parse('2026-11-30T14:59:59.999Z')
 const schedule = { startDate: monday, endDate: end, weekdays: [1, 2, 3], addedDates: [], excludedDates: [] }
 const keep = { replaceIds: new Set<string>(), applySettings: false }
+const legacyCheck = (goalId: string, date: string, completed: boolean, updatedAt: number) => ({ goalId, date, completed, updatedAt })
+const completion = (goalId: string, date: string, at: number, completionKind: 'on-time' | 'late') => ({
+  ...legacyCheck(goalId, date, true, at), completionKind, completedAt: at, history: [{ completed: true, at }],
+})
 
 test('protects today-only checks at Seoul midnight and serializes stale edits and double clicks', async () => {
   let now = beforeMidnight
@@ -22,7 +26,7 @@ test('protects today-only checks at Seoul midnight and serializes stale edits an
   expect(goal.opponentName).not.toBe('')
   const both = await Promise.allSettled([a.checkGoal(goal, monday, true), b.checkGoal(goal, monday, true)])
   expect(both.filter(result => result.status === 'fulfilled')).toHaveLength(1)
-  expect((await a.goalData()).goalChecks).toEqual([{ goalId: goal.id, date: monday, completed: true, updatedAt: now }])
+  expect((await a.goalData()).goalChecks).toEqual([completion(goal.id, monday, now, 'on-time')])
   const current = (await a.goalData()).goals[0]
   expect(current.opponentName).toBe(goal.opponentName)
   await b.checkGoal(current, monday, false)
@@ -35,7 +39,8 @@ test('protects today-only checks at Seoul midnight and serializes stale edits an
   await a.editGoal(cancelled, cancelled.title, edit, tuesday)
   const changed = await a.goalData()
   expect(changed.goals[0].scheduledDates).toEqual([monday, tuesday, wednesday])
-  expect(changed.goalChecks).toEqual([{ goalId: goal.id, date: monday, completed: false, updatedAt: beforeMidnight }])
+  expect(changed.goalChecks).toEqual([{ ...legacyCheck(goal.id, monday, false, beforeMidnight),
+    history: [{ completed: true, at: beforeMidnight }, { completed: false, at: beforeMidnight }] }])
   expect(changed.goalScheduleChanges[0]).toMatchObject({ previousDates: [monday, tuesday, wednesday], nextDates: [monday, tuesday, wednesday] })
   await b.editGoal(changed.goals[0], changed.goals[0].title, { ...edit, addedDates: [end] }, tuesday)
   expect((await a.goalData()).goalScheduleChanges).toContainEqual(expect.objectContaining({
@@ -120,16 +125,18 @@ test('soft deletion and explicit restore are guarded, preserve records, and surv
   const active = (await repo.goalData()).goals[0]
   const oldExport = await repo.backup()
   oldExport.backupFormatVersion = oldExport.databaseSchemaVersion = 8
+  oldExport.data.goalChecks = [legacyCheck(active.id, monday, true, now)]
   const oldBackup = validateBackup(oldExport)
   now++
   const concurrent = await Promise.allSettled([repo.deleteGoal(active), otherTab.deleteGoal(active)])
   expect(concurrent.filter(result => result.status === 'fulfilled')).toHaveLength(1)
   const deletion = await repo.goalData()
   expect(deletion.goals[0]).toMatchObject({ id: active.id, deletedAt: now, revision: active.revision + 1 })
-  expect(deletion.goalChecks).toEqual(oldExport.data.goalChecks)
+  expect(deletion.goalChecks).toEqual([completion(active.id, monday, now - 1, 'on-time')])
   await expect(repo.checkGoal(deletion.goals[0], monday, false)).rejects.toThrow('오늘 실천할 일정')
   const deleted = validateBackup(await repo.backup())
-  expect(() => validateBackup({ ...deleted.envelope, backupFormatVersion: 8, databaseSchemaVersion: 8 })).toThrow('data.goals')
+  expect(() => validateBackup({ ...deleted.envelope, backupFormatVersion: 8, databaseSchemaVersion: 8,
+    data: { ...deleted.envelope.data, goalChecks: oldExport.data.goalChecks } })).toThrow('data.goals')
 
   for (const payload of [oldBackup, deleted, oldBackup]) await repo.restore(await repo.preview(payload), keep)
   expect(await repo.goalData()).toEqual(deletion)
@@ -206,6 +213,7 @@ test('reactivates a v8 archived goal at the reported Seoul time and preserves th
   await source.archiveGoal((await source.goalData()).goals[0])
   const backup = await source.backup()
   backup.backupFormatVersion = backup.databaseSchemaVersion = 8
+  backup.data.goalChecks = [legacyCheck(active.id, tuesday, true, now)]
   const payload = validateBackup(backup)
 
   const [saved] = payload.envelope.data.goals!
@@ -236,8 +244,8 @@ test('reactivates a v8 archived goal at the reported Seoul time and preserves th
   const reopened = await other.goalData()
   expect(reopened.goals[0].status).toBe('active')
   expect(reopened.goalChecks).toEqual(expect.arrayContaining([
-    { goalId: active.id, date: tuesday, completed: true, updatedAt: migrated.goalChecks[0].updatedAt },
-    { goalId: active.id, date: wednesday, completed: true, updatedAt: now },
+    legacyCheck(active.id, tuesday, true, migrated.goalChecks[0].updatedAt),
+    completion(active.id, wednesday, now, 'on-time'),
   ]))
   expect(reopened.goalChecks).toHaveLength(2)
   await other.checkGoal(reopened.goals[0], wednesday, false)
@@ -260,4 +268,98 @@ test('deleted goals require restoration and expired goals still show their origi
   expect(reactivated.status).toBe('active')
   expect(goalChecks).toEqual([])
   expect(goalMetrics(reactivated, goalChecks, '2026-12-07')).toMatchObject({ periodEnded: true, progress: 100, score: 0 })
+})
+
+test('late completion records actual Seoul time once and supports recoverable cancel and recheck', async () => {
+  let now = Date.parse('2026-12-01T10:00:00+09:00')
+  const db = new IDBFactory()
+  const repo = createRepository(db, () => now)
+  const other = createRepository(db, () => now)
+  const created = await repo.createGoal('지난 예정일 테스트', { ...schedule, endDate: '2026-12-06', weekdays: [1, 2, 3, 5, 6] })
+  await repo.checkGoal(created, tuesday, true)
+  now = Date.parse('2026-12-04T16:25:00+09:00')
+  const firstAt = now
+  const before = await repo.goalData()
+  const [active] = before.goals
+  const original = goalMetrics(active, before.goalChecks, end)
+  for (const date of ['2026-12-03', end, '2026-12-05']) {
+    await expect(repo.setLateGoalCheck(active, date, true)).rejects.toThrow('지난 예정일')
+  }
+  await expect(repo.setLateGoalCheck(active, tuesday, false)).rejects.toThrow('늦게 완료한 기록만')
+  const both = await Promise.allSettled([repo.setLateGoalCheck(active, wednesday, true), other.setLateGoalCheck(active, wednesday, true)])
+  expect(both.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+  const completed = await other.goalData()
+  await other.setLateGoalCheck(completed.goals[0], wednesday, true)
+  expect(await repo.goalData()).toEqual(completed)
+  expect(completed.goalChecks).toEqual([...before.goalChecks, completion(active.id, wednesday, now, 'late')])
+  expect(goalDayStatus(active, completed.goalChecks, wednesday, end)).toBe('늦게 완료')
+  expect(goalMetrics(active, completed.goalChecks, end)).toMatchObject({
+    score: original.score, streak: original.streak, progress: original.progress,
+  })
+  expect((await repo.backup()).data.rewards).toEqual([])
+
+  now++
+  const cancelAt = now
+  await repo.setLateGoalCheck(completed.goals[0], wednesday, false)
+  const cancelled = await repo.goalData()
+  expect(cancelled.goalChecks[1]).toEqual({ ...legacyCheck(active.id, wednesday, false, cancelAt),
+    history: [{ completed: true, at: firstAt }, { completed: false, at: cancelAt }] })
+  expect(goalDayStatus(active, cancelled.goalChecks, wednesday, end)).toBe('미실천')
+  now++
+  await other.setLateGoalCheck(cancelled.goals[0], wednesday, true)
+  const recorded = await repo.goalData()
+  expect(recorded.goalChecks[1]).toEqual({ ...completion(active.id, wednesday, now, 'late'),
+    history: [...cancelled.goalChecks[1].history!, { completed: true, at: now }] })
+  expect(recorded.goalChecks.find(check => check.date === end)).toBeUndefined()
+  expect(recorded.goalChecks).toHaveLength(2)
+  await repo.archiveGoal(recorded.goals[0])
+  const archived = await repo.goalData()
+  await expect(repo.setLateGoalCheck(archived.goals[0], wednesday, false)).rejects.toThrow('활성 목표')
+  await repo.deleteGoal(archived.goals[0])
+  const deleted = await repo.goalData()
+  await expect(repo.setLateGoalCheck(deleted.goals[0], wednesday, false)).rejects.toThrow('활성 목표')
+  const archivedBackup = validateBackup(await repo.backup())
+  for (const patch of [
+    { completionKind: 'on-time' },
+    { completedAt: beforeMidnight },
+    { history: [] },
+    { history: [{ completed: true, at: now }, { completed: true, at: now }] },
+  ]) {
+    const corrupted = structuredClone(archivedBackup.envelope)
+    Object.assign(corrupted.data.goalChecks![1], patch)
+    expect(() => validateBackup(corrupted)).toThrow('data.goals')
+  }
+  const restored = createRepository(new IDBFactory(), () => now)
+  await restored.restore(await restored.preview(archivedBackup), keep)
+  expect(await restored.goalData()).toEqual(deleted)
+})
+
+test('late completion keeps the known event from a legacy cancellation and rolls back a failed write', async () => {
+  const legacyAt = Date.parse('2026-12-02T12:00:00+09:00')
+  const todayAt = Date.parse('2026-12-04T12:00:00+09:00')
+  const previous = createRepository(new IDBFactory(), () => legacyAt)
+  const goal = await previous.createGoal('이전 기록 테스트', schedule)
+  const legacy = await previous.backup()
+  legacy.backupFormatVersion = legacy.databaseSchemaVersion = 9
+  legacy.data.goalChecks = [legacyCheck(goal.id, wednesday, false, legacyAt)]
+  legacy.scope.goalCheckCount = 1
+  const repo = createRepository(new IDBFactory(), () => todayAt)
+  const payload = validateBackup(legacy)
+  await repo.restore(await repo.preview(payload), keep)
+  expect((await repo.goalData()).goalChecks).toEqual(legacy.data.goalChecks)
+
+  const put = IDBObjectStore.prototype.put
+  const fault = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+    if (this.name === 'goals') throw new DOMException('Fake quota', 'QuotaExceededError')
+    return put.apply(this, args)
+  })
+  const before = await repo.goalData()
+  try {
+    await expect(repo.setLateGoalCheck(goal, wednesday, true)).rejects.toMatchObject({ name: 'QuotaExceededError' })
+  } finally { fault.mockRestore() }
+  expect(await repo.goalData()).toEqual(before)
+
+  await repo.setLateGoalCheck(goal, wednesday, true)
+  expect((await repo.goalData()).goalChecks).toEqual([{ ...completion(goal.id, wednesday, todayAt, 'late'),
+    history: [{ completed: false, at: legacyAt }, { completed: true, at: todayAt }] }])
 })

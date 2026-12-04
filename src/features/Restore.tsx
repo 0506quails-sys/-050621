@@ -196,6 +196,7 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
       {Boolean(plan.backup.envelope.data.goals?.length) && <>
         <h3>장기 목표</h3>
         <p>목표 {plan.goalAdditions.length}개 · 체크 {plan.goalCheckAdditions.length}개 · 일정 이력 {plan.goalScheduleChangeAdditions.length}개 추가</p>
+        {plan.goalCheckUpdates.length > 0 && <p>체크 {plan.goalCheckUpdates.length}개의 이어진 변경 이력을 반영합니다.</p>}
         {plan.goalDeletions.length > 0 && <p>목표 {plan.goalDeletions.length}개에 삭제 상태를 반영합니다. 실천 기록은 유지합니다.</p>}
         {plan.goalKept > 0 && <p>충돌 {plan.goalKept}개 · 현재 목표와 기록을 유지합니다.</p>}
       </>}
@@ -237,6 +238,7 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
       {result.goals && result.goals.added + result.goals.kept + (result.goals.deleted ?? 0) + (result.goals.checksAdded ?? 0) + (result.goals.scheduleChangesAdded ?? 0) > 0 &&
         <p>장기 목표 {result.goals.added}개 · 체크 {result.goals.checksAdded ?? 0}개 · 일정 이력 {result.goals.scheduleChangesAdded ?? 0}개 추가 · 충돌 {result.goals.kept}개 유지</p>}
       {!!result.goals?.deleted && <p>목표 {result.goals.deleted}개에 삭제 상태를 반영했습니다.</p>}
+      {!!result.goals?.checksUpdated && <p>체크 {result.goals.checksUpdated}개의 변경 이력을 반영했습니다.</p>}
       <p>{result.settingsChanged ? '백업의 설정을 적용했습니다.' : '현재 설정을 유지했습니다.'}</p>
       <p>완료 시각 <time dateTime={result.completedAt}>{localTime(result.completedAt)}</time></p>
     </section>}

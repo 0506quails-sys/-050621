@@ -60,7 +60,7 @@
   cursor: pointer;
   font-weight: 750;
 }
-.goal-delete-dialog {
+.goal-confirm-dialog {
   width: min(92vw, 28rem);
   max-width: 100%;
   padding: 1.25rem;
@@ -69,7 +69,7 @@
   background: #fffdf7;
   color: inherit;
 }
-.goal-delete-dialog::backdrop { background: rgb(17 35 29 / .5); }
+.goal-confirm-dialog::backdrop { background: rgb(17 35 29 / .5); }
 button.goal-danger { background: #8a302d; border-color: #8a302d; color: white; }
 button.goal-danger:not(:disabled):hover { background: #702725; border-color: #702725; }
 
@@ -157,8 +157,28 @@ button.goal-danger:not(:disabled):hover { background: #702725; border-color: #70
 .goal-calendar th:nth-child(3) { width: calc(100% / 7); }
 .goal-calendar td span { display: block; line-height: 1.2; word-break: keep-all; overflow-wrap: anywhere; }
 .goal-calendar td time { display: block; font-weight: 750; }
+button.goal-calendar-action {
+  min-height: 44px;
+  width: 100%;
+  padding: .15rem 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: .12em;
+}
+button.goal-calendar-action:focus-visible { outline-offset: -2px; }
+.goal-calendar td .goal-calendar-completed-on { font-size: .73rem; font-weight: 500; }
 .goal-calendar .is-done { background: #e3f4e9; color: #1d5838; }
+.goal-calendar .is-late, .goal-late-badge { background: #eee6f7; color: #533474; }
 .goal-calendar .is-missed { background: #ffe9e8; color: #872e2b; }
 .goal-calendar .is-today { background: #fff0d2; color: #684607; }
 .goal-calendar .is-upcoming { background: #e8eefc; color: #304778; }
 .goal-calendar .is-rest { background: #f2f5f9; color: #4c5d72; }
+.goal-past-days { border-top: 1px solid var(--line); margin-top: 1.25rem; padding-top: 1rem; }
+.goal-past-days h3, .goal-past-days > p { margin-block: 0 .4rem; }
+.goal-past-days li { border-bottom: 1px solid var(--line); padding-block: .45rem; }
+.goal-past-days li:last-child { border-bottom: 0; }
+.goal-late-badge { display: inline-block; padding: .1rem .45rem; border-radius: .4rem; font-weight: 700; }

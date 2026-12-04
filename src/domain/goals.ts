@@ -25,6 +25,14 @@ export interface GoalCheck {
   date: string
   completed: boolean
   updatedAt: number
+  completedAt?: number
+  completionKind?: 'on-time' | 'late'
+  history?: GoalCheckEvent[]
+}
+
+export interface GoalCheckEvent {
+  completed: boolean
+  at: number
 }
 
 export interface GoalScheduleChange {
@@ -151,31 +159,50 @@ export function isTodayGoal(goal: Goal, today: string) {
   return goal.status === 'active' && goal.deletedAt === undefined && goal.scheduledDates.includes(today)
 }
 
+export function canChangeLateGoalCheck(goal: Goal, date: string, today: string) {
+  return goal.status === 'active' && goal.deletedAt === undefined && date < today && goal.scheduledDates.includes(date)
+}
+
 export function goalEvaluationDate(goal: Goal, today: string): string {
   if (goal.status === 'archived' && isGoalDate(goal.archivedOn)) return goal.archivedOn
   return today
 }
 
+function isCompletedBy(check: GoalCheck, day: string) {
+  return check.completed && check.date <= day && (check.completedAt === undefined || goalDate(check.completedAt) <= day)
+}
+
 export function goalMetrics(goal: Goal, checks: readonly GoalCheck[], today: string) {
   if (goal.deletedAt !== undefined) throw new Error('삭제한 목표는 진행률을 계산할 수 없습니다.')
   const day = goalEvaluationDate(goal, today)
-  const completed = new Set(checks.filter(check => check.goalId === goal.id && check.completed).map(check => check.date))
+  const scheduled = new Set(goal.scheduledDates)
+  const onTime = new Set<string>()
+  const late = new Set<string>()
+  for (const check of checks) {
+    if (check.goalId !== goal.id || !scheduled.has(check.date) || !isCompletedBy(check, day)) continue
+    // A legacy completed check was only writable on its own scheduled day.
+    const completed = check.completionKind === 'late' ? late : onTime
+    completed.add(check.date)
+  }
   const endedDates = goal.scheduledDates.filter(date => date < day)
   const ended = endedDates.length
   const total = goal.scheduledDates.length
-  const doneToday = Number(goal.scheduledDates.includes(day) && completed.has(day))
-  const finished = endedDates.filter(date => completed.has(date)).length + doneToday
+  const doneToday = Number(onTime.has(day))
+  const finished = endedDates.filter(date => onTime.has(date)).length + doneToday
   const counted = ended + doneToday
   const nextScheduledDate = goal.status === 'active' ? goal.scheduledDates[ended] : undefined
   const monday = addDays(day, -((goalWeekday(day) + 6) % 7))
   let streak = doneToday
-  for (let i = endedDates.length - 1; i >= 0 && completed.has(endedDates[i]); i--) streak++
+  for (let i = endedDates.length - 1; i >= 0 && onTime.has(endedDates[i]); i--) streak++
   return {
     ended, total, progress: total === 0 ? 0 : 100 * ended / total,
     nextIncreaseDate: nextScheduledDate ? addDays(nextScheduledDate, 1) : null,
     periodEnded: goal.endDate < day,
     score: counted === 0 ? null : 100 * finished / counted,
-    weekCompleted: goal.scheduledDates.filter(date => date >= monday && date <= day && completed.has(date)).length,
+    weekCompleted: goal.scheduledDates.filter(date => date >= monday && onTime.has(date)).length,
+    totalCompleted: onTime.size + late.size,
+    onTimeCompleted: onTime.size,
+    lateCompleted: late.size,
     streak,
   }
 }
@@ -183,7 +210,8 @@ export function goalMetrics(goal: Goal, checks: readonly GoalCheck[], today: str
 export function goalDayStatus(goal: Goal, checks: readonly GoalCheck[], date: string, today: string) {
   if (!goal.scheduledDates.includes(date)) return '쉬는 날'
   const day = goalEvaluationDate(goal, today)
-  if (date <= day && checks.some(check => check.goalId === goal.id && check.date === date && check.completed)) return '완료'
+  const completion = checks.find(check => check.goalId === goal.id && check.date === date && isCompletedBy(check, day))
+  if (completion) return completion.completionKind === 'late' ? '늦게 완료' : '완료'
   if (date < day) return '미실천'
   if (date === today && isTodayGoal(goal, today)) return '오늘 예정'
   return '미래 예정'

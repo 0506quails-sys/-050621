@@ -5,7 +5,8 @@ import { isObject } from './input'
 const goalKeys = ['id', 'title', 'startDate', 'endDate', 'timeZone', 'scheduledDates', 'opponentName',
   'weekdays', 'addedDates', 'excludedDates', 'status', 'ruleVersion', 'createdAt', 'updatedAt', 'revision', 'archivedOn',
   'deletedAt', 'restoredAt', 'lifecycleRevision']
-const checkKeys = ['goalId', 'date', 'completed', 'updatedAt']
+const checkKeys = ['goalId', 'date', 'completed', 'updatedAt', 'completedAt', 'completionKind', 'history']
+const checkEventKeys = ['completed', 'at']
 const changeKeys = ['id', 'goalId', 'effectiveDate', 'previousDates', 'nextDates', 'updatedAt', 'previousTitle', 'nextTitle']
 
 function onlyKeys(value: Record<string, unknown>, keys: string[]) {
@@ -51,8 +52,24 @@ function validGoal(value: unknown): value is Goal {
 }
 
 function validCheck(value: unknown): value is GoalCheck {
-  return isObject(value) && onlyKeys(value, checkKeys) && text(value.goalId) && isGoalDate(value.date) &&
-    typeof value.completed === 'boolean' && safeTime(value.updatedAt) && value.date === goalDate(value.updatedAt)
+  if (!isObject(value) || !onlyKeys(value, checkKeys) || !text(value.goalId) || !isGoalDate(value.date) ||
+      typeof value.completed !== 'boolean' || !safeTime(value.updatedAt)) return false
+  const { date, completed, updatedAt, completedAt, completionKind, history } = value
+  if (history === undefined) {
+    return completedAt === undefined && completionKind === undefined && date === goalDate(updatedAt)
+  }
+  if (!Array.isArray(history) || history.length === 0) return false
+  let previousAt = -1
+  let previousCompleted: boolean | undefined
+  for (const event of history) {
+    if (!isObject(event) || !onlyKeys(event, checkEventKeys) || !safeTime(event.at) || event.at < previousAt ||
+        typeof event.completed !== 'boolean' || event.completed === previousCompleted || goalDate(event.at) < date) return false
+    previousAt = event.at
+    previousCompleted = event.completed
+  }
+  if (updatedAt !== previousAt || completed !== previousCompleted) return false
+  if (!completed) return completedAt === undefined && completionKind === undefined
+  return completedAt === previousAt && completionKind === (goalDate(previousAt) === date ? 'on-time' : 'late')
 }
 
 function validChange(value: unknown): value is GoalScheduleChange {
@@ -81,7 +98,7 @@ export function validGoalData(value: unknown): value is GoalData {
     const goal = goals.get(check.goalId)
     const key = JSON.stringify([check.goalId, check.date])
     if (!goal?.scheduled.has(check.date) || (goal.record.status === 'archived' && goal.record.archivedOn &&
-      check.date > goal.record.archivedOn) || checks.has(key)) return false
+      goalDate(check.updatedAt) > goal.record.archivedOn) || checks.has(key)) return false
     checks.add(key)
   }
   const changes = new Set<string>()

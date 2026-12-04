@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { addDays, editedSchedule, goalDayStatus, goalEvaluationDate, goalMetrics, goalWeekday, isTodayGoal, scheduleDates,
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { addDays, canChangeLateGoalCheck, editedSchedule, goalDate, goalDayStatus, goalEvaluationDate, goalMetrics, goalWeekday, isTodayGoal, scheduleDates,
   type Goal, type GoalCheck, type GoalData, type GoalScheduleInput } from '../domain/goals'
 import { storageMessage } from '../storage/repository'
 import './goals.css'
@@ -20,6 +20,7 @@ interface GoalScreenProps extends GoalActions {
   onEdit: (goal: Goal, title: string, schedule: GoalScheduleInput, previewDate: string) => Promise<void>
   onArchive: (goal: Goal) => Promise<void>
   onReactivate: (goal: Goal) => Promise<void>
+  onLateCheck: (goal: Goal, date: string, completed: boolean) => Promise<void>
   onDelete: (goal: Goal) => Promise<void>
   onRestore: (goal: Goal) => Promise<void>
   onHome: () => void
@@ -32,7 +33,7 @@ const week = [
 ]
 const statusClasses = {
   완료: 'is-done', 미실천: 'is-missed', '오늘 예정': 'is-today',
-  '미래 예정': 'is-upcoming', '쉬는 날': 'is-rest',
+  '미래 예정': 'is-upcoming', '쉬는 날': 'is-rest', '늦게 완료': 'is-late',
 }
 const scoreFormat = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 })
 const percent = (value: number) => `${Math.round(value)}%`
@@ -267,7 +268,20 @@ function ScheduleEditor({ editor, today, currentRevision, writing, visible, onCr
   </section>
 }
 
-function Calendar({ goal, checks, today }: { goal: Goal; checks: GoalCheck[]; today: string }) {
+type PastDayStatus = '미실천' | '늦게 완료'
+type LateAction = { goal: Goal; date: string; completed: boolean }
+
+function lateActionLabel(date: string, status: PastDayStatus) {
+  return `${date} ${status === '늦게 완료' ? '늦게 완료 취소하기' : '늦게 완료하기'}`
+}
+
+function Calendar({ goal, checks, today, writing, onLateAction }: {
+  goal: Goal
+  checks: GoalCheck[]
+  today: string
+  writing: boolean
+  onLateAction: (action: LateAction) => void
+}) {
   const first = goal.startDate.slice(0, 7) + '-01'
   const last = goal.endDate.slice(0, 7) + '-01'
   const clamp = (date: string) => date < first ? first : date > last ? last : date
@@ -281,6 +295,15 @@ function Calendar({ goal, checks, today }: { goal: Goal; checks: GoalCheck[]; to
     weeks.push(Array.from({ length: 7 }, (_, index) => addDays(start, index)))
   }
   const monthLabel = `${month.slice(0, 4)}년 ${Number(month.slice(5, 7))}월`
+  const reference = goalEvaluationDate(goal, today)
+  const statusFor = (date: string) => goalDayStatus(goal, checks, date, today)
+  const completionDates = new Map(checks.flatMap(check => check.completed && check.completionKind === 'late' && check.completedAt !== undefined
+    ? [[check.date, goalDate(check.completedAt)] as const] : []))
+  const pastDates = goal.scheduledDates.filter(date => date >= month && date < next && date < reference)
+
+  function select(date: string, status: PastDayStatus) {
+    onLateAction({ goal, date, completed: status === '미실천' })
+  }
 
   return <section className="panel">
     <div className="goal-panel-heading">
@@ -298,20 +321,50 @@ function Calendar({ goal, checks, today }: { goal: Goal; checks: GoalCheck[]; to
       <thead><tr>{week.map(({ label }) => <th key={label} scope="col"><span aria-hidden="true">{label}</span><span className="sr-only">{label}요일</span></th>)}</tr></thead>
       <tbody>{weeks.map(dates => <tr key={dates[0]}>{dates.map(date => {
         if (date < month || date >= next) return <td key={date} />
-        const status = goalDayStatus(goal, checks, date, today)
+        const status = statusFor(date)
+        const completedOn = status === '늦게 완료' ? completionDates.get(date) : undefined
+        const content = <><time dateTime={date}>{Number(date.slice(8))}</time><span>{status}</span>
+          {completedOn && <time className="goal-calendar-completed-on" dateTime={completedOn} aria-label={`실제 완료일 ${completedOn}`}>
+            {Number(completedOn.slice(5, 7))}/{Number(completedOn.slice(8))}
+          </time>}</>
         return <td key={date} aria-label={`${date} ${status}`} className={statusClasses[status]}>
-          <time dateTime={date}>{Number(date.slice(8))}</time><span>{status}</span>
+          {(status === '미실천' || status === '늦게 완료') && canChangeLateGoalCheck(goal, date, today)
+            ? <button type="button" className="goal-calendar-action" disabled={writing} aria-label={lateActionLabel(date, status)}
+                onClick={() => select(date, status)}>{content}</button>
+            : content}
         </td>
       })}</tr>)}</tbody>
     </table>
+    <section className="goal-past-days" aria-labelledby="goal-past-days-title">
+      <h3 id="goal-past-days-title">지난 예정일</h3>
+      <p className="muted">{monthLabel} · 다른 달은 달력 위에서 선택할 수 있어요.</p>
+      {pastDates.length === 0 ? <p>이 달에 지난 예정일이 없어요.</p> :
+        <ul className="goal-simple-list">{pastDates.map(date => {
+          const status = statusFor(date)
+          const completedOn = status === '늦게 완료' ? completionDates.get(date) : undefined
+          return <li key={date}>
+            <div>
+              <time dateTime={date}>{date}</time>{' '}
+              <span className={status === '늦게 완료' ? 'goal-late-badge' : 'muted'}>{status}</span>
+              {completedOn && <p className="muted">실제 완료일 <time dateTime={completedOn}>{completedOn}</time></p>}
+            </div>
+            {(status === '미실천' || status === '늦게 완료') && canChangeLateGoalCheck(goal, date, today) &&
+              <button type="button" disabled={writing} aria-label={lateActionLabel(date, status)}
+                onClick={() => select(date, status)}>{status === '늦게 완료' ? '늦게 완료 취소' : '늦게 완료'}</button>}
+          </li>
+        })}</ul>}
+    </section>
   </section>
 }
 
-function DeleteGoalDialog({ goal, writing, onCancel, onConfirm }: {
-  goal: Goal
+function GoalConfirmDialog({ title, confirmLabel, danger = false, writing, onCancel, onConfirm, children }: {
+  title: string
+  confirmLabel: string
+  danger?: boolean
   writing: boolean
   onCancel: () => void
   onConfirm: () => Promise<void>
+  children: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
@@ -334,16 +387,16 @@ function DeleteGoalDialog({ goal, writing, onCancel, onConfirm }: {
     finally { pending.current = false }
   }
 
-  return <dialog className="goal-delete-dialog" ref={dialog} aria-labelledby="goal-delete-title" onCancel={event => {
+  return <dialog className="goal-confirm-dialog" ref={dialog} aria-labelledby="goal-confirm-title" onCancel={event => {
     event.preventDefault()
     if (!pending.current && !writing) onCancel()
   }}>
-    <h2 id="goal-delete-title">목표 삭제</h2>
-    <p><strong>{goal.title}</strong> 목표를 삭제할까요?</p>
-    <p>일정과 실천 기록은 보존됩니다. 삭제한 목표에서 복원할 수 있어요.</p>
+    <h2 id="goal-confirm-title">{title}</h2>
+    {children}
     {error && <p role="alert" className="error">{error}</p>}
     <div className="actions">
-      <button type="button" className="goal-danger" disabled={writing} onClick={() => void confirm()}>삭제 확인</button>
+      <button type="button" className={danger ? 'goal-danger' : 'primary'} disabled={writing}
+        onClick={() => void confirm()}>{confirmLabel}</button>
       <button type="button" disabled={writing} ref={cancel} onClick={onCancel}>취소</button>
     </div>
   </dialog>
@@ -367,19 +420,22 @@ function Timeline({ goal, metrics, today }: { goal: Goal; metrics: ReturnType<ty
 }
 
 export function GoalScreen({ data, today, writing, goalsError, goalId, visible = true, onDetail, onCheck, onCreate, onEdit,
-  onArchive, onReactivate, onDelete, onRestore, onHome, onDirty }: GoalScreenProps) {
+  onArchive, onReactivate, onDelete, onRestore, onHome, onDirty, onLateCheck }: GoalScreenProps) {
   const [editor, setEditor] = useState<Editor>()
   const [archive, setArchive] = useState<Goal>()
   const [deleting, setDeleting] = useState<{ goal: Goal; fromId?: string }>()
+  const [lateAction, setLateAction] = useState<LateAction>()
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>()
   const changing = useRef(false)
   const goal = data?.goals.find(item => item.id === goalId)
   const checks = data?.goalChecks.filter(check => check.goalId === goalId) ?? []
   const editorVisible = visible && editor !== undefined && (editor.kind === 'create' ? !goalId : editor.goal.id === goalId)
   const deleteVisible = visible && deleting !== undefined && deleting.fromId === goalId
+  const lateVisible = visible && lateAction !== undefined && lateAction.goal.id === goalId
 
-  useEffect(() => { onDirty(Boolean(editor || archive || deleteVisible)) }, [editor, archive, deleteVisible, onDirty])
+  useEffect(() => { onDirty(Boolean(editor || archive || deleteVisible || lateVisible)) }, [editor, archive, deleteVisible, lateVisible, onDirty])
   useEffect(() => { if (!deleteVisible) setDeleting(undefined) }, [deleteVisible])
+  useEffect(() => { if (!lateVisible) setLateAction(undefined) }, [lateVisible])
 
   function openEditor(next: Editor) {
     if (editor && !window.confirm('작성 중인 목표 일정이 있어요. 취소하고 새로 열까요?')) return
@@ -493,13 +549,18 @@ export function GoalScreen({ data, today, writing, goalsError, goalId, visible =
             <div><dt>꾸준함 점수</dt><dd>{metrics.score === null ? '평가 전' : `${scoreFormat.format(metrics.score)}점`}</dd></div>
             <div><dt>{goal.status === 'archived' ? '보관 당시 주간 완료 횟수' : '이번 주 완료 횟수'}</dt><dd>{metrics.weekCompleted}회</dd></div>
             <div><dt>연속 실천일</dt><dd>{metrics.streak}일</dd></div>
+            <div><dt>전체 완료 횟수</dt><dd>{metrics.totalCompleted}회</dd></div>
+            <div><dt>당일 완료 횟수</dt><dd>{metrics.onTimeCompleted}회</dd></div>
+            <div><dt>늦게 완료 횟수</dt><dd>{metrics.lateCompleted}회</dd></div>
           </dl>
           <progress className="race-progress" aria-label="예정일 경과" value={metrics.progress} max={100} />
           <p className="muted">경쟁자 진행률은 마감된 예정일의 비율이에요. 실제 학습 분량의 완료율과는 별개예요.</p>
+          <p className="muted">늦게 완료한 실천도 기록돼요. 꾸준함 점수는 예정일에 실천한 기록으로 계산해요.</p>
           <Timeline goal={goal} metrics={metrics} today={today} />
           <TodayCheck key={`${goal.id}:${today}`} goal={goal} checks={checks} today={today} writing={writing} onCheck={onCheck} />
         </section>
-        <Calendar key={`${goal.id}:${goal.status}`} goal={goal} checks={checks} today={today} />
+        <Calendar key={`${goal.id}:${goal.status}`} goal={goal} checks={checks} today={today} writing={writing}
+          onLateAction={action => { setFeedback(undefined); setLateAction(action) }} />
         {!!changes?.length && <section className="panel">
           <h2>일정 변경 이력</h2>
           <ul>{changes.map(change => <li key={change.id}>
@@ -510,8 +571,22 @@ export function GoalScreen({ data, today, writing, goalsError, goalId, visible =
           </li>)}</ul>
         </section>}
       </> : <p role="status">이 목표를 찾을 수 없어요.</p>}
-    {deleteVisible && <DeleteGoalDialog key={deleting.goal.id} goal={deleting.goal} writing={writing}
-      onCancel={() => setDeleting(undefined)} onConfirm={() => saveDelete(deleting.goal)} />}
+    {deleteVisible && <GoalConfirmDialog key={deleting.goal.id} title="목표 삭제" confirmLabel="삭제 확인" danger writing={writing}
+      onCancel={() => setDeleting(undefined)} onConfirm={() => saveDelete(deleting.goal)}>
+      <p><strong>{deleting.goal.title}</strong> 목표를 삭제할까요?</p>
+      <p>일정과 실천 기록은 보존됩니다. 삭제한 목표에서 복원할 수 있어요.</p>
+    </GoalConfirmDialog>}
+    {lateVisible && <GoalConfirmDialog key={`${lateAction.goal.id}:${lateAction.date}`}
+      title={lateAction.completed ? '늦게 완료 기록' : '늦게 완료 취소'}
+      confirmLabel={lateAction.completed ? '늦게 완료로 기록' : '늦게 완료 취소 확인'} danger={!lateAction.completed} writing={writing}
+      onCancel={() => setLateAction(undefined)} onConfirm={async () => {
+        await onLateCheck(lateAction.goal, lateAction.date, lateAction.completed)
+        setLateAction(undefined)
+        setFeedback({ text: lateAction.completed ? '늦게 완료를 기록했어요.' : '늦게 완료 기록을 취소했어요.' })
+      }}>
+      <p><time dateTime={lateAction.date}>{lateAction.date}</time> 예정일의 {lateAction.completed ? '실천을 늦게 완료로 기록할까요?' : '늦게 완료 기록을 취소할까요?'}</p>
+      {lateAction.completed && <p>실제 완료일은 기록하는 시점의 한국 날짜로 저장돼요.</p>}
+    </GoalConfirmDialog>}
     {editor && <ScheduleEditor key={editor.kind === 'create' ? 'create' : `${editor.goal.id}:${editor.goal.revision}`}
       editor={editor} today={today} visible={!!data && !goalsError && editorVisible}
       currentRevision={editor.kind === 'edit' ? data?.goals.find(item => item.id === editor.goal.id)?.revision : undefined}

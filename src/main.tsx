@@ -457,6 +457,7 @@ function App() {
         <GoalScreen data={goals} today={today} writing={writing} goalsError={goalsError}
           visible={page.kind === 'goal' || page.kind === 'goals'}
           goalId={page.kind === 'goal' ? page.id : undefined} onDetail={openGoal} onCheck={checkGoal}
+          onLateCheck={(goal, date, completed) => writeGoal(() => repository.setLateGoalCheck(goal, date, completed))}
           onCreate={async (title, input, previewDate) => {
             const goal = await writeGoal(() => repository.createGoal(title, input, previewDate))
             if (navigation.current.current.kind === 'goals') openGoal(goal.id)

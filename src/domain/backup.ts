@@ -58,6 +58,7 @@ export interface RestorePlan {
   goalAdditions: Goal[]
   goalDeletions: Goal[]
   goalCheckAdditions: GoalCheck[]
+  goalCheckUpdates: GoalCheck[]
   goalScheduleChangeAdditions: GoalScheduleChange[]
   goalKept: number
   raceConflicts: { current: RaceSession; incoming: RaceSession }[]
@@ -80,7 +81,7 @@ export interface RestoreResult {
   races: { added: number; replaced: number; identical: number; kept: number }
   rewards?: { added: number; kept: number }
   creatures?: { added: number; kept: number }
-  goals?: { added: number; kept: number; deleted?: number; checksAdded?: number; scheduleChangesAdded?: number }
+  goals?: { added: number; kept: number; deleted?: number; checksAdded?: number; checksUpdated?: number; scheduleChangesAdded?: number }
   completedAt: string
 }
 
@@ -117,7 +118,7 @@ export function planRestore(backup: ValidatedBackup, snapshot: BackupData): Rest
   const byId = new Map(snapshot.problemSets.map(record => [record.id, record]))
   const plan: RestorePlan = { backup, snapshot, additions: [], identicalCount: 0, conflicts: [], raceAdditions: [], raceIdenticalCount: 0, raceConflicts: [],
     candidateAdditions: [], candidateIdentical: 0, candidateKept: 0, rewardAdditions: [], rewardKept: 0, rewardConflict: false, creatureAdditions: [], creatureKept: 0,
-    goalAdditions: [], goalDeletions: [], goalCheckAdditions: [], goalScheduleChangeAdditions: [], goalKept: 0 }
+    goalAdditions: [], goalDeletions: [], goalCheckAdditions: [], goalCheckUpdates: [], goalScheduleChangeAdditions: [], goalKept: 0 }
   for (const incoming of backup.envelope.data.problemSets) {
     const current = byId.get(incoming.id)
     if (!current) plan.additions.push(incoming)
@@ -161,16 +162,32 @@ export function planRestore(backup: ValidatedBackup, snapshot: BackupData): Rest
   return plan
 }
 
+function sameGoalDefinition(current: Goal, incoming: Goal) {
+  return sameStoredValue(current, { ...incoming, revision: current.revision, updatedAt: current.updatedAt })
+}
+
+export function goalCheckKey(check: GoalCheck) {
+  return JSON.stringify([check.goalId, check.date])
+}
+
+function extendsCheckHistory(current: GoalCheck, incoming: GoalCheck) {
+  const known = current.history ?? [{ completed: current.completed, at: current.updatedAt }]
+  const extra = incoming.history
+  return !!extra && extra.length > known.length && sameStoredValue(known, extra.slice(0, known.length))
+}
+
 function mergeGoals(plan: RestorePlan) {
   const { snapshot } = plan
   const incoming = plan.backup.envelope.data
   const currentGoals = new Map(snapshot.goals?.map(goal => [goal.id, goal]))
   const conflicted = new Set<string>()
+  const differentDefinitions = new Set<string>()
   for (const goal of incoming.goals ?? []) {
     const current = currentGoals.get(goal.id)
     if (!current) plan.goalAdditions.push(goal)
     else if (!sameStoredValue(current, goal)) {
       conflicted.add(goal.id)
+      if (!sameGoalDefinition(current, goal)) differentDefinitions.add(goal.id)
       const currentLifecycle = current.deletedAt ?? current.restoredAt ?? -1
       if (goal.deletedAt !== undefined && current.revision < Number.MAX_SAFE_INTEGER &&
           goal.createdAt === current.createdAt && goal.opponentName === current.opponentName &&
@@ -180,15 +197,15 @@ function mergeGoals(plan: RestorePlan) {
         plan.goalDeletions.push({ ...current, deletedAt: goal.deletedAt, lifecycleRevision: goal.lifecycleRevision,
           updatedAt: Math.max(current.updatedAt, goal.deletedAt),
           revision: Math.max(current.revision + 1, goal.revision) })
-      } else plan.goalKept++
+      } else if (differentDefinitions.has(goal.id)) plan.goalKept++
     }
   }
-  const checkKey = (check: GoalCheck) => JSON.stringify([check.goalId, check.date])
-  const currentChecks = new Map(snapshot.goalChecks?.map(check => [checkKey(check), check]))
+  const currentChecks = new Map(snapshot.goalChecks?.map(check => [goalCheckKey(check), check]))
   for (const check of incoming.goalChecks ?? []) {
-    if (conflicted.has(check.goalId)) continue
-    const current = currentChecks.get(checkKey(check))
+    if (differentDefinitions.has(check.goalId)) continue
+    const current = currentChecks.get(goalCheckKey(check))
     if (!current) plan.goalCheckAdditions.push(check)
+    else if (extendsCheckHistory(current, check)) plan.goalCheckUpdates.push(check)
     else if (!sameStoredValue(current, check)) plan.goalKept++
   }
   const currentChanges = new Map(snapshot.goalScheduleChanges?.map(change => [change.id, change]))
