@@ -272,6 +272,23 @@ function App() {
     })
   }
 
+  async function resumeFromHome(race: RaceSession) {
+    if (!beginWrite()) return
+    const at = Date.now()
+    const route = navigation.current.current
+    setFeedback(undefined)
+    try {
+      const resumed = await repository.updateRace(race.id, race.revision, { type: 'resume' }, at)
+      onRaceChanged(resumed)
+      if (resumed.status !== 'running') throw new Error('경쟁을 이어갈 수 없습니다. 기기 시각을 확인하고 다시 시도하세요.')
+      if (navigation.current.current === route) navigation.show({ kind: 'race', id: resumed.id })
+    } catch (error) {
+      const text = error instanceof Error && !(error instanceof DOMException) ? error.message : storageMessage(error)
+      setFeedback({ route, text, error: true })
+      setReload(count => count + 1)
+    } finally { endWrite() }
+  }
+
   async function prepareRace(candidate: string, id: string, expected: number, source: TimeSource, roundMemo?: string) {
     if (!beginWrite()) return
     try {
@@ -435,7 +452,10 @@ function App() {
         <div className="heading study-heading">
           <h1>문제 세트</h1>
           <div className="actions">
-            {activeRace && <button type="button" className="primary" disabled={writing}
+            {activeRace?.status === 'paused' ? <>
+              <span className="muted">일시정지 중 · {activeRace.plan.problemSet.title}</span>
+              <button type="button" className="primary" disabled={writing} onClick={() => void resumeFromHome(activeRace)}>이어하기</button>
+            </> : activeRace && <button type="button" className="primary" disabled={writing}
               onClick={() => navigate({ kind: 'race', id: activeRace.id })}>경쟁 이어하기</button>}
             <button type="button" disabled={exporting} onClick={download}>{exporting ? '내보내는 중…' : '백업 내보내기'}</button>
             <button type="button" disabled={writing || !records || Boolean(listError)} onClick={() => navigate({ kind: 'restore' })}>백업·복원</button>

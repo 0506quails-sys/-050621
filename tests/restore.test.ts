@@ -11,11 +11,12 @@ const keep = { replaceIds: new Set<string>(), applySettings: false }
 const original = validateBackup(fixture)
 const sample = original.envelope.data.problemSets[0] as AnalyzedProblemSet
 
-function withoutSourceTags(data: BackupEnvelope['data']) {
+function legacyRaceData(data: BackupEnvelope['data']) {
   const legacy = structuredClone(data)
   const sets = [...legacy.problemSets, ...(legacy.raceSessions ?? []).map(race => race.plan.problemSet),
     ...(legacy.opponentCandidates ?? []).map(candidate => candidate.plan.problemSet)]
   for (const set of sets) if (set.sourceType === 'analyzed') delete set.sourceType
+  for (const race of legacy.raceSessions ?? []) delete race.timing
   return legacy
 }
 
@@ -272,7 +273,7 @@ test('restores ecosystem records with their purchase once, keeps local placement
   expect(repeat).toMatchObject({ creatureAdditions: [], creatureKept: 1, rewardAdditions: [] })
   await target.restore(repeat, keep)
 
-  const { creatures: _unused, ...v5Data } = withoutSourceTags(beforePurchase.data)
+  const { creatures: _unused, ...v5Data } = legacyRaceData(beforePurchase.data)
   const { creatureCount: _count, ...v5Scope } = beforePurchase.scope
   const legacy = { ...beforePurchase, backupFormatVersion: 5, databaseSchemaVersion: 5, data: v5Data,
     scope: { ...v5Scope, stores: v5Scope.stores.filter(store => store !== 'creatures') } }
@@ -311,7 +312,7 @@ test('keeps v6 prices and stable names, plus new prices and placement, over repe
 
   const old = await source.backup()
   old.backupFormatVersion = old.databaseSchemaVersion = 6
-  old.data = withoutSourceTags(old.data)
+  old.data = legacyRaceData(old.data)
   const preexisting = { id: 'creature:old-gull', purchaseId: 'old-gull', speciesId: 'gull' as const, placed: true,
     position: { x: .25, y: .75 }, purchasedAt: now, updatedAt: now, revision: 1, version: 1 as const }
   old.data.creatures = [preexisting]

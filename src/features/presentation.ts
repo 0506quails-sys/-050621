@@ -1,4 +1,4 @@
-import type { RaceSession } from '../domain/race'
+import { effectiveElapsedMilliseconds, type RaceSession } from '../domain/race'
 
 export function formatDuration(seconds: number) {
   const whole = Math.floor(seconds)
@@ -21,8 +21,8 @@ export function describeTimeFactor(factor: number) {
 }
 
 export function nextRaceDisplayTick(race: RaceSession, wall: number) {
-  if (race.startedAt === undefined || race.userElapsedSeconds !== undefined) return 1000
-  const elapsed = wall - race.startedAt
+  if (race.status !== 'running' || race.startedAt === undefined || race.userElapsedSeconds !== undefined) return 1000
+  const elapsed = effectiveElapsedMilliseconds(race, wall)
   const wholeSecond = 1000 - ((elapsed % 1000 + 1000) % 1000)
   const seconds = elapsed / 1000
   const question = race.plan.questions.find(item => item.completedAtSeconds > seconds)

@@ -112,6 +112,7 @@ function migrate(db: IDBDatabase, transaction: IDBTransaction, oldVersion: numbe
   // v8 adds manual templates and count grading to existing stores. Old records keep their shape.
   // v9 adds goal deletion/restore markers and title history. Stored dates and checks remain untouched.
   // v10 writes actual completion metadata and history into existing goal check keys.
+  // v11 supports versioned race timing without rewriting legacy sessions or their results.
 }
 
 // A persisted UUID uses Web Crypto even on an HTTP origin with getRandomValues only.

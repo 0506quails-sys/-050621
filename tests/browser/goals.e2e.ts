@@ -185,7 +185,7 @@ test('two tabs persist one check, preview and log future changes, and preserve a
   await button(page, '홈으로').tap()
   const { raw, backup } = await exportBackup(page)
   const { goals, goalChecks, goalScheduleChanges } = backup.data
-  expect(backup.backupFormatVersion).toBe(10)
+  expect(backup.backupFormatVersion).toBe(11)
   expect(goals).toHaveLength(1)
   expect(goals![0]).toMatchObject({
     title: updatedTitle, status: 'archived', archivedOn: '2030-01-03', scheduledDates: ['2030-01-01', '2030-01-02', '2030-01-08'],

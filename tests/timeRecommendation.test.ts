@@ -23,7 +23,8 @@ function completed(id: string, problemSet: AnalyzedProblemSet, seconds: number, 
     activeKey: 1, plan, settingsSnapshot: settings, preparedAt: at, draft: '', clock: { observedAt: at, events: [] } }
   const running = transitionRace(prepared, { type: 'start' }, at)
   const grading = transitionRace(running, { type: 'complete' }, at + seconds * 1000)
-  return transitionRace(grading, { type: 'grade', text: '', allCorrect: true }, at + seconds * 1000)
+  const { timing: _timing, ...legacy } = transitionRace(grading, { type: 'grade', text: '', allCorrect: true }, at + seconds * 1000)
+  return legacy
 }
 
 test('needs three valid records in the same subject and counts a race only once', () => {

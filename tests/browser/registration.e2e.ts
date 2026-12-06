@@ -44,7 +44,7 @@ test('registers and reloads at a repository path and downloads a consistent back
   await page.getByRole('button', { name: '뒤로', exact: true }).tap()
   const after = await downloadBackup()
   expect(after.data).toEqual(before.data)
-  expect(after).toMatchObject({ backupFormatVersion: 10, scope: { problemSetCount: 1, appSettingsCount: 1 } })
+  expect(after).toMatchObject({ backupFormatVersion: 11, scope: { problemSetCount: 1, appSettingsCount: 1 } })
   expect(after.data.problemSets[0]).toMatchObject({
     id: expect.any(String), createdAt: expect.any(String), updatedAt: expect.any(String),
     defaultExpectedSeconds: 492, questions: sample.questions,

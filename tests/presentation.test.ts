@@ -38,7 +38,7 @@ test('duplicate names are disambiguated, and already assigned names survive reor
 })
 
 test('schedules the next whole second or earlier action boundary against the start time', () => {
-  const race = { startedAt: 1411, plan: { questions: [{
+  const race = { status: 'running', startedAt: 1411, plan: { questions: [{
     completedAtSeconds: 0.3, actions: [{ endSeconds: 0.125 }, { endSeconds: 0.3 }],
   }] } } as RaceSession
   expect(nextRaceDisplayTick(race, 1411)).toBe(125)
@@ -46,4 +46,15 @@ test('schedules the next whole second or earlier action boundary against the sta
   expect(nextRaceDisplayTick(race, 1711)).toBe(700)
   expect(nextRaceDisplayTick(race, 61410)).toBe(1)
   expect(nextRaceDisplayTick({ ...race, userElapsedSeconds: 0.5 }, 61410)).toBe(1000)
+})
+
+test('schedules resumed opponent boundaries from active time and polls the clock while paused', () => {
+  const race = { status: 'running', startedAt: 1411,
+    timing: { version: 1, activeMilliseconds: 100, runStartedAt: 20_000 },
+    plan: { questions: [{ completedAtSeconds: 0.3, actions: [{ endSeconds: 0.125 }, { endSeconds: 0.3 }] }] },
+  } as RaceSession
+  expect(nextRaceDisplayTick(race, 20_000)).toBe(25)
+  expect(nextRaceDisplayTick(race, 20_025)).toBe(175)
+  expect(nextRaceDisplayTick(race, 20_899)).toBe(1)
+  expect(nextRaceDisplayTick({ ...race, status: 'paused' }, 30_000)).toBe(1000)
 })

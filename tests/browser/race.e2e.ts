@@ -1,9 +1,28 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
+import type { BackupEnvelope } from '../../src/domain/backup'
 
 const sample = JSON.parse(await readFile(new URL('../../examples/algebra.json', import.meta.url), 'utf8'))
+const home = '/study-pace/'
 const back = (page: Page) => page.getByRole('button', { name: '뒤로', exact: true })
 const resume = (page: Page) => page.getByRole('button', { name: '경쟁 이어하기' })
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true })
+const timer = (page: Page) => page.getByText('내 경과 시간', { exact: true }).locator('..').locator('dd')
+const progress = (page: Page) => page.getByRole('progressbar', { name: '경쟁자 완료 문항' })
+const notice = (page: Page) => page.locator('.opponent-notice')
+
+async function freezeClock(page: Page, fixed: number) {
+  await page.clock.install({ time: fixed - 1000 })
+  await page.clock.pauseAt(fixed)
+}
+
+async function getBackup(page: Page) {
+  const download = page.waitForEvent('download')
+  await button(page, '백업 내보내기').tap()
+  const raw = await readFile(await (await download).path())
+  return { raw, backup: JSON.parse(raw.toString()) as BackupEnvelope }
+}
 
 async function assertNoResults(page: Page) {
   const rendered = await page.locator('main').evaluate(main => [
@@ -14,13 +33,13 @@ async function assertNoResults(page: Page) {
   expect(rendered).not.toMatch(/총 풀이 시간|경쟁자 총시간|맞힐 문제|틀릴 문제|모의 정답|모의 정오답|문제별 행동표|행동 구간|원래 풀이 시간|점수 비교|상대 총점|오답 수와 비율/)
 }
 
-async function prepare(page: Page) {
-  await page.goto('/study-pace/')
+async function prepare(page: Page, totalSeconds = 30) {
+  await page.goto(home)
   await page.getByRole('button', { name: '분석 JSON 등록' }).tap()
   await page.getByLabel('JSON 붙여넣기').fill(JSON.stringify(sample))
   await page.getByRole('button', { name: '입력 검증' }).tap()
-  await page.getByRole('textbox', { name: '분', exact: true }).fill('0')
-  await page.getByRole('textbox', { name: '초', exact: true }).fill('30')
+  await page.getByRole('textbox', { name: '분', exact: true }).fill(String(Math.floor(totalSeconds / 60)))
+  await page.getByRole('textbox', { name: '초', exact: true }).fill(String(totalSeconds % 60))
   await page.getByRole('button', { name: '문제 세트 저장' }).tap()
   await page.getByRole('button', { name: '경쟁자 시뮬레이션 확인', exact: true }).tap()
   await page.getByRole('button', { name: '시뮬레이션 생성' }).tap()
@@ -159,10 +178,10 @@ test('the opponent can complete without ending the user and cancellation is reco
   await expect(page.getByText('경쟁자 상태', { exact: true }).locator('..')).toContainText('완료')
   await expect(page.getByRole('button', { name: '내 풀이 완료' })).toBeEnabled()
   page.once('dialog', dialog => dialog.dismiss())
-  await page.getByRole('button', { name: '경쟁 중단', exact: true }).tap()
+  await button(page, '경쟁 포기').tap()
   await expect(page.getByRole('button', { name: '내 풀이 완료' })).toBeVisible()
   page.once('dialog', dialog => dialog.accept())
-  await page.getByRole('button', { name: '경쟁 중단', exact: true }).tap()
+  await button(page, '경쟁 포기').tap()
   await expect(page.getByRole('heading', { name: '중단된 경쟁' })).toBeVisible()
   await expect(page.getByRole('heading', { name: '경쟁 결과' })).toHaveCount(0)
 })
@@ -187,4 +206,165 @@ test('uses wall-clock boundaries, then refreshes the displayed time on focus and
   await expect(page.getByRole('heading', { name: '채점하기' })).toBeVisible()
   await page.clock.fastForward(2500)
   await expect(timer).toHaveText('01:05')
+})
+
+test('30 seconds of running and 20 more count as 50 across a ten-minute pause, offline reload and paused backup', async ({ page, context, browser }) => {
+  const startedAt = Date.parse('2030-01-01T00:00:01Z')
+  const pausedAt = startedAt + 30_000
+  const resumedAt = pausedAt + 10 * 60_000
+  await freezeClock(page, startedAt)
+  await page.addInitScript(() => {
+    const original = crypto.getRandomValues.bind(crypto)
+    crypto.getRandomValues = array => array instanceof Uint32Array && array.length === 3 ? array.fill(13) : original(array)
+  })
+  await prepare(page, 90)
+  await expect(page.getByText('오프라인 사용 준비됨', { exact: true })).toBeVisible()
+  await context.setOffline(true)
+  await button(page, '경쟁 시작').tap()
+  await expect(timer(page)).toHaveText('00:00')
+  await page.clock.fastForward(30_000)
+  await expect(timer(page)).toHaveText('00:30')
+  const pausedProgress = await progress(page).getAttribute('value')
+  const pausedOpponent = await page.getByText('경쟁자 상태', { exact: true }).locator('..').locator('dd').innerText()
+  await button(page, '잠시 중단').tap()
+  await expect(heading(page, '일시정지 중')).toBeVisible()
+  const raceUrl = page.url()
+
+  await page.clock.fastForward(10 * 60_000)
+  await expect(timer(page)).toHaveText('00:30')
+  await expect(progress(page)).toHaveAttribute('value', pausedProgress!)
+  await expect(page.getByText('경쟁자 상태', { exact: true }).locator('..').locator('dd')).toHaveText(pausedOpponent)
+  await expect(button(page, '내 풀이 완료')).toHaveCount(0)
+  await expect(notice(page)).toHaveCount(0)
+  await page.reload()
+  await expect(heading(page, '일시정지 중')).toBeVisible()
+  await expect(timer(page)).toHaveText('00:30')
+  await button(page, '학습').tap()
+  await expect(button(page, '이어하기')).toBeVisible()
+  const saved = await getBackup(page)
+  expect(saved.backup.backupFormatVersion).toBe(11)
+  const original = saved.backup.data.raceSessions![0]
+  expect(original).toMatchObject({
+    status: 'paused', startedAt, activeKey: 1,
+    timing: { version: 1, activeMilliseconds: 30_000, pausedAt },
+  })
+  expect(original.result).toBeUndefined()
+  await button(page, sample.title).tap()
+  await button(page, '경쟁자 시뮬레이션 확인').tap()
+  await expect(button(page, '이 상대와 경쟁 준비')).toHaveCount(0)
+  await expect(resume(page)).toBeVisible()
+
+  const fresh = await browser.newContext({ hasTouch: true, acceptDownloads: true })
+  try {
+    const restored = await fresh.newPage()
+    await freezeClock(restored, resumedAt)
+    await restored.goto(new URL(home, raceUrl).href)
+    await button(restored, '백업·복원').tap()
+    await restored.getByLabel('백업 JSON 파일 선택').setInputFiles({
+      name: 'paused-race.json', mimeType: 'application/json', buffer: saved.raw,
+    })
+    await button(restored, '복원 확인').tap()
+    await button(restored, '복원 실행').tap()
+    await expect(heading(restored, '복원 완료')).toBeVisible()
+    await restored.goto(raceUrl)
+    await expect(heading(restored, '일시정지 중')).toBeVisible()
+    await expect(timer(restored)).toHaveText('00:30')
+    await expect(progress(restored)).toHaveAttribute('value', pausedProgress!)
+  } finally {
+    await fresh.close()
+  }
+
+  await page.close()
+  const reopened = await context.newPage()
+  await freezeClock(reopened, resumedAt)
+  await reopened.goto(new URL(home, raceUrl).href)
+  await button(reopened, '이어하기').tap()
+  await expect(heading(reopened, '경쟁 중')).toBeVisible()
+  expect(reopened.url()).toBe(raceUrl)
+  await expect(timer(reopened)).toHaveText('00:30')
+  await expect(progress(reopened)).toHaveAttribute('value', pausedProgress!)
+  await expect(notice(reopened)).toHaveCount(0)
+  await reopened.clock.runFor(20_000)
+  await expect(timer(reopened)).toHaveText('00:50')
+  await expect(progress(reopened)).not.toHaveAttribute('value', pausedProgress!)
+  await button(reopened, '내 풀이 완료').tap()
+  await expect(heading(reopened, '채점하기')).toBeVisible()
+  await reopened.clock.fastForward(1000)
+  await expect(timer(reopened)).toHaveText('00:50')
+  await reopened.getByLabel('오답 문항 번호').fill('3-1')
+  await button(reopened, '채점 확정').tap()
+  await expect(heading(reopened, '경쟁 결과')).toBeVisible()
+  await expect(reopened.getByRole('row', { name: /완료 시간/ }).getByRole('cell').first()).toHaveText('00:50')
+  await button(reopened, '메인 화면으로').tap()
+  const finished = (await getBackup(reopened)).backup.data.raceSessions!
+  expect(finished).toHaveLength(1)
+  expect(finished[0]).toMatchObject({
+    id: original.id, status: 'completed', userElapsedSeconds: 50, opponentFastForwarded: true,
+    timing: { version: 1, activeMilliseconds: 50_000 },
+    userCompletedAt: resumedAt + 20_000, result: { user: { seconds: 50 }, opponent: { seconds: original.plan.totalSeconds } },
+  })
+  expect(finished[0].plan).toEqual(original.plan)
+})
+
+test('failed pause remains running, repeated pauses keep their time, and a stale second tab cannot resume twice', async ({ page, context }) => {
+  const startedAt = Date.parse('2030-01-01T00:00:01Z')
+  await freezeClock(page, startedAt)
+  await prepare(page, 90)
+  await button(page, '경쟁 시작').tap()
+  await expect(heading(page, '경쟁 중')).toBeVisible()
+  await page.clock.fastForward(10_000)
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (this.name === 'raceSessions' && value.status === 'paused') throw new DOMException('Test quota error', 'QuotaExceededError')
+      return put.call(this, value, key)
+    }
+  })
+  await button(page, '잠시 중단').tap()
+  await expect(page.getByRole('alert')).toContainText('공간이 부족')
+  await expect(heading(page, '경쟁 중')).toBeVisible()
+  await page.clock.fastForward(5000)
+  await expect(timer(page)).toHaveText('00:15')
+  await page.reload()
+  await expect(heading(page, '경쟁 중')).toBeVisible()
+  await expect(timer(page)).toHaveText('00:15')
+  const clickTwice = (element: HTMLButtonElement) => { element.click(); element.click() }
+  await button(page, '잠시 중단').evaluate(clickTwice)
+  await expect(heading(page, '일시정지 중')).toBeVisible()
+
+  const other = await context.newPage()
+  await freezeClock(other, startedAt + 15_000)
+  await other.goto(page.url())
+  await expect(heading(other, '일시정지 중')).toBeVisible()
+  // Deliberately keep this view stale to exercise the write guard.
+  await other.evaluate(() => {
+    const stop = (event: Event) => event.stopImmediatePropagation()
+    window.addEventListener('focus', stop, true)
+    window.addEventListener('pageshow', stop, true)
+    document.addEventListener('visibilitychange', stop, true)
+  })
+  await button(page, '이어하기').evaluate(clickTwice)
+  await expect(heading(page, '경쟁 중')).toBeVisible()
+  await button(other, '이어하기').evaluate(clickTwice)
+  await expect(other.getByRole('alert')).toContainText('다른 화면')
+  await expect(heading(other, '경쟁 중')).toBeVisible()
+  await other.close()
+  await page.clock.fastForward(4000)
+  await expect(timer(page)).toHaveText('00:19')
+  await button(page, '잠시 중단').tap()
+  await expect(heading(page, '일시정지 중')).toBeVisible()
+  await page.clock.fastForward(20_000)
+  await expect(timer(page)).toHaveText('00:19')
+  page.once('dialog', dialog => dialog.accept())
+  await button(page, '경쟁 포기').tap()
+  await expect(heading(page, '중단된 경쟁')).toBeVisible()
+  await page.reload()
+  await expect(heading(page, '중단된 경쟁')).toBeVisible()
+  await button(page, '메인 화면으로').tap()
+  await expect(button(page, '이어하기')).toHaveCount(0)
+  await expect(resume(page)).toHaveCount(0)
+  const cancelled = (await getBackup(page)).backup.data.raceSessions!
+  expect(cancelled).toHaveLength(1)
+  expect(cancelled[0].status).toBe('cancelled')
+  expect(cancelled[0].result).toBeUndefined()
 })

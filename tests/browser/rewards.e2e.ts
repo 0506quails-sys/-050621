@@ -164,7 +164,7 @@ test('a tablet shows live opponent events once and silently catches up after lea
   await expect(opponent.getByText(/정확도까지 채점한 뒤 승패가 결정돼요/)).toBeVisible()
   await expect(button(page, '내 풀이 완료')).toBeEnabled()
   page.once('dialog', dialog => dialog.accept())
-  await button(page, '경쟁 중단').click()
+  await button(page, '경쟁 포기').click()
   await button(page, '메인 화면으로').click()
   await button(page, '경쟁 기록').click()
   await expect(item(page, title).getByText('중단', { exact: true })).toBeVisible()

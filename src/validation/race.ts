@@ -2,7 +2,7 @@ import type { OpponentCandidate } from '../domain/candidates'
 import { personalizedAccuracy, type PersonalizationModel } from '../domain/personalization'
 import { sameStoredValue } from '../domain/backup'
 import { isActive, MANUAL_RACE_VERSION, MAX_CLOCK_EVENTS, MAX_DRAFT_LENGTH, MAX_ROUND_MEMO_LENGTH, parseWrong, RACE_VERSION,
-  SCORE_VERSION, scoreRace, totalWrong, validManualWrongCounts,
+  RACE_TIMING_VERSION, SCORE_VERSION, scoreRace, totalWrong, validManualWrongCounts,
   type RaceSession, type RaceStatus } from '../domain/race'
 import { PRNG_VERSION } from '../domain/random'
 import { baseTimeFor, MANUAL_SIMULATION_VERSION, SIMULATION_VERSION, simulationQuestions, simulationSettingsFor,
@@ -11,7 +11,7 @@ import { DIFFICULTIES, PERSONALIZATION_POLICY, type AppSettings } from '../domai
 import { isObject } from './input'
 import { validProblem, validSettings, validTimeRecommendation } from './records'
 
-const statuses: RaceStatus[] = ['prepared', 'running', 'grading', 'waiting', 'completed', 'cancelled']
+const statuses: RaceStatus[] = ['prepared', 'running', 'paused', 'grading', 'waiting', 'completed', 'cancelled']
 
 function time(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15
@@ -19,6 +19,22 @@ function time(value: unknown): value is number {
 
 function keys(value: Record<string, unknown>, allowed: readonly string[]) {
   return Object.keys(value).every(key => allowed.includes(key))
+}
+
+function validTiming(race: RaceSession) {
+  const timing: unknown = race.timing
+  if (timing === undefined) return race.status !== 'paused'
+  if (race.startedAt === undefined || race.status === 'prepared' || race.status === 'waiting' ||
+      !isObject(timing) || !keys(timing, ['version', 'activeMilliseconds', 'runStartedAt', 'pausedAt']) ||
+      timing.version !== RACE_TIMING_VERSION || !time(timing.activeMilliseconds)) return false
+  const running = race.status === 'running'
+  const paused = race.status === 'paused'
+  if (running ? !time(timing.runStartedAt) : timing.runStartedAt !== undefined) return false
+  if (paused ? !time(timing.pausedAt) : timing.pausedAt !== undefined) return false
+  // A cancellation during a backwards clock jump can precede the last observed wall time.
+  const boundary = timing.runStartedAt ?? timing.pausedAt ?? race.userCompletedAt ?? race.clock.observedAt
+  return time(boundary) && boundary <= race.clock.observedAt &&
+    timing.activeMilliseconds <= boundary - race.startedAt
 }
 
 function validModel(value: unknown, subject: string): value is PersonalizationModel {
@@ -117,7 +133,7 @@ export function validRace(value: unknown): value is RaceSession {
   if (!isObject(value) || !keys(value, ['id', 'recordVersion', 'revision', 'status', 'activeKey', 'plan', 'settingsSnapshot',
     'preparedAt', 'startedAt', 'userCompletedAt', 'userElapsedSeconds', 'draft', 'wrong', 'finishedAt',
     'scoreVersion', 'result', 'clock', 'candidateId', 'opponentPlanExposed', 'testRecord', 'opponentFastForwarded',
-    'gradingMode', 'manualDraft', 'manualWrong', 'roundMemo']) ||
+    'gradingMode', 'manualDraft', 'manualWrong', 'roundMemo', 'timing']) ||
     (value.recordVersion !== 1 && value.recordVersion !== RACE_VERSION && value.recordVersion !== MANUAL_RACE_VERSION) || value.scoreVersion !== SCORE_VERSION ||
     typeof value.id !== 'string' || !value.id.trim() || !statuses.includes(value.status as RaceStatus) ||
     typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
@@ -135,19 +151,19 @@ export function validRace(value: unknown): value is RaceSession {
       typeof race.candidateId !== 'string' || !race.candidateId.trim() ||
       typeof race.opponentPlanExposed !== 'boolean' || race.plan.algorithmVersion === 1)) return false
   const active = isActive(race.status)
-  const timed = ['running', 'grading', 'waiting', 'completed'].includes(race.status)
+  const timed = ['running', 'paused', 'grading', 'waiting', 'completed'].includes(race.status)
   const userDone = ['grading', 'waiting', 'completed'].includes(race.status)
   const graded = ['waiting', 'completed'].includes(race.status)
   if (race.activeKey !== (active ? 1 : undefined) || (timed && !time(race.startedAt)) ||
     (race.status === 'prepared' && race.startedAt !== undefined) ||
     (userDone && !time(race.userCompletedAt)) ||
-    (['prepared', 'running'].includes(race.status) && race.userCompletedAt !== undefined) ||
+    (['prepared', 'running', 'paused'].includes(race.status) && race.userCompletedAt !== undefined) ||
     (active ? race.finishedAt !== undefined : !time(race.finishedAt)) ||
     [race.preparedAt, race.startedAt, race.userCompletedAt, race.finishedAt].some(date =>
-      date !== undefined && (!time(date) || date > race.clock.observedAt))) return false
+      date !== undefined && (!time(date) || date > race.clock.observedAt)) || !validTiming(race)) return false
   if (race.userCompletedAt !== undefined) {
     if (race.startedAt === undefined || race.userCompletedAt < race.startedAt ||
-      race.userElapsedSeconds !== (race.userCompletedAt - race.startedAt) / 1000) return false
+      race.userElapsedSeconds !== (race.timing?.activeMilliseconds ?? race.userCompletedAt - race.startedAt) / 1000) return false
   } else if (race.userElapsedSeconds !== undefined || race.draft || race.wrong !== undefined ||
     race.manualDraft !== undefined || race.manualWrong !== undefined) return false
   if (race.opponentFastForwarded !== undefined && (race.userElapsedSeconds === undefined ||

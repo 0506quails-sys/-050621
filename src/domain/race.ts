@@ -5,6 +5,7 @@ import type { AppSettings } from './settings'
 
 export const RACE_VERSION = 2
 export const MANUAL_RACE_VERSION = 3
+export const RACE_TIMING_VERSION = 1
 export const MAX_ROUND_MEMO_LENGTH = 120
 export const SCORE_VERSION = 1
 export const TIE_TOLERANCE = 1e-9
@@ -12,7 +13,7 @@ export const CLOCK_CHECKPOINT_MS = 5_000
 export const MAX_CLOCK_EVENTS = 100
 export const MAX_DRAFT_LENGTH = 512 * 1024
 
-export type RaceStatus = 'prepared' | 'running' | 'grading' | 'waiting' | 'completed' | 'cancelled'
+export type RaceStatus = 'prepared' | 'running' | 'paused' | 'grading' | 'waiting' | 'completed' | 'cancelled'
 export type ClockSignal = 'backward' | 'mismatch'
 
 export interface Score {
@@ -30,6 +31,13 @@ export interface RaceResult {
   outcome: 'win' | 'loss' | 'tie'
 }
 
+export interface RaceTiming {
+  version: typeof RACE_TIMING_VERSION
+  activeMilliseconds: number
+  runStartedAt?: number
+  pausedAt?: number
+}
+
 export interface RaceSession {
   id: string
   recordVersion: 1 | typeof RACE_VERSION | typeof MANUAL_RACE_VERSION
@@ -43,6 +51,7 @@ export interface RaceSession {
   settingsSnapshot: AppSettings
   preparedAt: number
   startedAt?: number
+  timing?: RaceTiming
   userCompletedAt?: number
   userElapsedSeconds?: number
   opponentFastForwarded?: boolean
@@ -59,7 +68,7 @@ export interface RaceSession {
 }
 
 export type RaceAction =
-  | { type: 'start' | 'complete' | 'cancel' | 'observe' }
+  | { type: 'start' | 'pause' | 'resume' | 'complete' | 'cancel' | 'observe' }
   | { type: 'draft'; text: string }
   | { type: 'grade'; text: string; allCorrect: boolean }
   | { type: 'manual-draft'; counts: Partial<DifficultyCounts> }
@@ -79,6 +88,26 @@ export function learningRecords(subject: string, sessions: readonly RaceSession[
 
 export function elapsedSeconds(startedAt: number, now: number) {
   return (now - startedAt) / 1000
+}
+
+function runningStart(session: RaceSession) {
+  return session.timing?.runStartedAt ?? session.startedAt!
+}
+
+function activeMillisecondsAt(session: RaceSession, now: number) {
+  const accumulated = session.timing?.activeMilliseconds ?? 0
+  return session.status === 'running' ? accumulated + (now - runningStart(session)) : accumulated
+}
+
+export function effectiveElapsedMilliseconds(session: RaceSession, now: number) {
+  if (session.userCompletedAt !== undefined) {
+    return session.timing?.activeMilliseconds ?? session.userCompletedAt - session.startedAt!
+  }
+  return activeMillisecondsAt(session, now)
+}
+
+export function effectiveElapsedSeconds(session: RaceSession, now: number) {
+  return effectiveElapsedMilliseconds(session, now) / 1000
 }
 
 export function clockSignal(previous: { wall: number; monotonic: number },
@@ -164,12 +193,29 @@ export function transitionRace(session: RaceSession, action: RaceAction, now: nu
       if (status !== 'prepared') return session
       next.status = 'running'
       next.startedAt = now
+      next.timing = { version: RACE_TIMING_VERSION, activeMilliseconds: 0, runStartedAt: now }
+      break
+    case 'pause':
+      if (status !== 'running') return session
+      if (now >= runningStart(session) && now >= session.clock.observedAt) {
+        next.timing = { version: RACE_TIMING_VERSION, activeMilliseconds: effectiveElapsedMilliseconds(session, now), pausedAt: now }
+        next.status = 'paused'
+      }
+      break
+    case 'resume':
+      if (status !== 'paused') return session
+      if (now >= session.timing!.pausedAt! && now >= session.clock.observedAt) {
+        next.timing = { version: RACE_TIMING_VERSION, activeMilliseconds: session.timing!.activeMilliseconds, runStartedAt: now }
+        next.status = 'running'
+      }
       break
     case 'complete':
       if (status !== 'running') return session
-      if (now >= session.startedAt!) {
+      if (now >= runningStart(session) && (!session.timing || now >= session.clock.observedAt)) {
         next.userCompletedAt = now
-        next.userElapsedSeconds = elapsedSeconds(session.startedAt!, now)
+        const elapsed = effectiveElapsedMilliseconds(session, now)
+        next.timing = { version: RACE_TIMING_VERSION, activeMilliseconds: elapsed }
+        next.userElapsedSeconds = elapsed / 1000
         next.status = 'grading'
       }
       break
@@ -204,6 +250,10 @@ export function transitionRace(session: RaceSession, action: RaceAction, now: nu
       break
     }
     case 'cancel':
+      if (status === 'running' || status === 'paused') {
+        next.timing = { version: RACE_TIMING_VERSION,
+          activeMilliseconds: Math.max(session.timing?.activeMilliseconds ?? 0, activeMillisecondsAt(session, now)) }
+      }
       next.status = 'cancelled'
       next.finishedAt = now
       delete next.activeKey

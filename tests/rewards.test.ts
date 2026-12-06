@@ -20,7 +20,8 @@ function historicRace(id: string) {
     plan, settingsSnapshot: settings, preparedAt: now, draft: '', scoreVersion: 1, clock: { observedAt: now, events: [] } }
   const running = transitionRace(ready, { type: 'start' }, now)
   const grading = transitionRace(running, { type: 'complete' }, now + 1)
-  return transitionRace(grading, { type: 'grade', text: '', allCorrect: true }, now + 2)
+  const { timing: _timing, ...legacy } = transitionRace(grading, { type: 'grade', text: '', allCorrect: true }, now + 2)
+  return legacy
 }
 
 function oldBackup(...ids: string[]) {

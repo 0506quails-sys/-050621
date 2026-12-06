@@ -23,6 +23,7 @@ function legacy(id: string, problem = set): RaceSession {
   race = transitionRace(race, { type: 'complete' }, origin + 60_000)
   const completed = transitionRace(race, { type: 'grade', text: problem.questions[0].number, allCorrect: false }, origin + 120_000)
   delete completed.opponentFastForwarded
+  delete completed.timing
   return completed
 }
 

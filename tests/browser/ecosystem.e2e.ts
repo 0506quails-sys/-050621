@@ -87,6 +87,7 @@ function formerCatalogForest(raw: Buffer) {
     if (set.sourceType === 'manual') throw new Error('Expected an analyzed set in this legacy fixture')
     delete set.sourceType
   }
+  for (const race of snapshot.data.raceSessions ?? []) delete race.timing
 
   const template = snapshot.data.creatures![0]
   const debit = snapshot.data.rewards!.find(record => record.kind === 'creature')!

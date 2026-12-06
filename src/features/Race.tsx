@@ -1,6 +1,6 @@
 import { formatDuration, formatRecordDate, nextRaceDisplayTick, outcomeLabels, scoreNumber } from './presentation'
 import { useEffect, useRef, useState } from 'react'
-import { CLOCK_CHECKPOINT_MS, clockSignal, elapsedSeconds, isActive, MAX_DRAFT_LENGTH, opponentProgress,
+import { CLOCK_CHECKPOINT_MS, clockSignal, effectiveElapsedSeconds, isActive, MAX_DRAFT_LENGTH, opponentProgress,
   type ClockSignal, type RaceAction, type RaceSession } from '../domain/race'
 import type { DifficultyCounts } from '../domain/problems'
 import { DIFFICULTIES, type Difficulty } from '../domain/settings'
@@ -38,12 +38,16 @@ function readWrongCounts(fields: CountFields, caps: DifficultyCounts, requireAll
 const percent = new Intl.NumberFormat('ko-KR', { style: 'percent', maximumFractionDigits: 2 })
 
 export const raceLabels = {
-  prepared: '경쟁 준비', running: '경쟁 중', grading: '채점하기', waiting: '결과 확인',
+  prepared: '경쟁 준비', running: '경쟁 중', paused: '일시정지 중', grading: '채점하기', waiting: '결과 확인',
   completed: '완료', cancelled: '중단',
 } satisfies Record<RaceSession['status'], string>
 
 function message(cause: unknown) {
   return cause instanceof Error && !(cause instanceof DOMException) ? cause.message : storageMessage(cause)
+}
+
+function displayClock(race: RaceSession, wall = Date.now()) {
+  return { wall, runStartedAt: race.timing?.runStartedAt ?? race.startedAt }
 }
 
 export function RaceRecord({ race, opponent, onHome }: { race: RaceSession; opponent: string; onHome: () => void }) {
@@ -101,7 +105,7 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
   onHome: () => void
   rewards?: RewardSummary
 }) {
-  const [now, setNow] = useState(Date.now)
+  const [clock, setClock] = useState(() => displayClock(race))
   const [notice, setNotice] = useState('')
   const seen = useRef(0)
   const [draft, setDraft] = useState(race.draft)
@@ -162,11 +166,11 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
       const next = await repository.updateRace(previous.id, previous.revision, action, at, observed)
       if (observed === clockEvent.current) clockEvent.current = undefined
       syncDraft(previous, next, action.type === 'manual-draft' || action.type === 'manual-grade' ? action.counts : undefined)
-      setNow(Date.now())
+      setClock(displayClock(next))
       callbacks.current.onChanged(next)
-      if (action.type === 'complete' && next.status === 'running') {
-        setError('현재 시각이 시작 시각보다 이릅니다. 기기 시각을 확인하거나 경쟁을 중단하세요.')
-      }
+      const timeActionBlocked = (next.status === 'running' && (action.type === 'pause' || action.type === 'complete')) ||
+        (next.status === 'paused' && action.type === 'resume')
+      if (timeActionBlocked) setError('기기 시각을 확인한 뒤 다시 시도하세요.')
     } catch (cause) {
       const stale = cause instanceof RaceChangedError
       if (!background || !stale) setError(message(cause))
@@ -208,11 +212,11 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
       const live = shown && visible && wasVisible && !resumed && !signal && gap <= 2000
       previous = sample
       wasVisible = visible
-      setNow(sample.wall)
       const session = current.current
-      if (session.status === 'running' && session.startedAt !== undefined) {
-        const { completed } = opponentProgress(session.plan, elapsedSeconds(session.startedAt, sample.wall))
-        if (live && completed === seen.current + 1) {
+      if (session.status === 'running') setClock(displayClock(session, sample.wall))
+      if (session.status === 'running' || session.status === 'paused') {
+        const { completed } = opponentProgress(session.plan, effectiveElapsedSeconds(session, sample.wall))
+        if (session.status === 'running' && live && completed === seen.current + 1) {
           setNotice(session.plan.problemSet.sourceType === 'manual' ? String(completed) : session.plan.questions[completed - 1].number)
           window.clearTimeout(noticeTimer)
           noticeTimer = window.setTimeout(() => setNotice(''), 2800)
@@ -245,7 +249,7 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
       window.removeEventListener('focus', resume)
       window.removeEventListener('pageshow', resume)
     }
-  }, [active, race.id, race.startedAt, race.status, shown])
+  }, [active, race.id, race.startedAt, race.status, race.timing?.runStartedAt, shown])
 
   useEffect(() => {
     if (race.status !== 'grading' || manualDraft || pending || writing) return
@@ -291,7 +295,8 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
   }
 
   if (!active) return <RaceRecord race={race} opponent={opponent} onHome={onHome} />
-  const elapsed = race.startedAt === undefined ? 0 : elapsedSeconds(race.startedAt, now)
+  const wall = clock.runStartedAt === (race.timing?.runStartedAt ?? race.startedAt) ? clock.wall : Date.now()
+  const elapsed = effectiveElapsedSeconds(race, wall)
   const progress = opponentProgress(race.plan, race.userElapsedSeconds === undefined ? elapsed : race.plan.totalSeconds)
   const blocked = pending || writing
   return <>
@@ -306,13 +311,14 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
       <p className="muted">{race.plan.timeSelection?.source === 'recommended' ? '기록 기반 추천 시간' :
         race.plan.timeSelection?.source === 'manual' ? '직접 입력 시간' : '시간 출처 미상'}</p>
       {race.candidateId && <p>선택한 상대와 경쟁을 시작합니다.</p>}
-      <p>시작 후에는 화면을 닫아도 시간이 흐릅니다.</p>
+      <p>실행 중에는 화면을 닫아도 시간이 흐릅니다. 쉬려면 경쟁 화면에서 잠시 중단을 누르세요.</p>
       <RewardGoal summary={rewards} />
       <button type="button" className="primary" disabled={blocked} onClick={() => void dispatch({ type: 'start' }, Date.now())}>
         경쟁 시작
       </button>
     </section> : <section className="panel">
-      <dl className="restore-totals"><div><dt>내 경과 시간</dt><dd>{formatDuration(race.userElapsedSeconds ?? elapsed)}</dd></div></dl>
+      <dl className="restore-totals"><div><dt>내 경과 시간</dt><dd>{formatDuration(elapsed)}</dd></div></dl>
+      {race.status === 'paused' && <p>이어하기를 누를 때까지 내 시간과 상대 진행이 멈춰 있어요.</p>}
       <section className="opponent-race" aria-label="상대 진행 상황">
         <h2>{opponent}</h2>
         <dl className="restore-totals opponent-stats">
@@ -328,8 +334,13 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
           {notice && shown && race.status === 'running' && <p className="opponent-notice" key={notice}>{opponent}가 {manualCaps ? `문제 ${notice}개를 완료했어` : `${notice}번 문제를 완료했어`}</p>}
         </div>
       </section>
-      {race.status === 'running' && <button type="button" className="primary" disabled={blocked}
-        onClick={() => void dispatch({ type: 'complete' }, Date.now())}>내 풀이 완료</button>}
+      {race.status === 'running' && <div className="actions">
+        <button type="button" className="primary" disabled={blocked}
+          onClick={() => void dispatch({ type: 'complete' }, Date.now())}>내 풀이 완료</button>
+        <button type="button" disabled={blocked} onClick={() => void dispatch({ type: 'pause' }, Date.now())}>잠시 중단</button>
+      </div>}
+      {race.status === 'paused' && <button type="button" className="primary" disabled={blocked}
+        onClick={() => void dispatch({ type: 'resume' }, Date.now())}>이어하기</button>}
       {race.opponentFastForwarded && <p>남은 경쟁자 행동을 빨리감기했습니다.</p>}
       {race.status === 'waiting' && <p role="status">채점 결과를 불러오는 중입니다.</p>}
     </section>}
@@ -365,7 +376,7 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
       </div>
     </section>}
     <button type="button" disabled={blocked} onClick={() => {
-      if (window.confirm('경쟁을 중단하고 중단 기록으로 남길까요?')) void dispatch({ type: 'cancel' }, Date.now())
-    }}>경쟁 중단</button>
+      if (window.confirm('경쟁을 포기할까요? 포기하면 이 경쟁을 이어갈 수 없어요.')) void dispatch({ type: 'cancel' }, Date.now())
+    }}>경쟁 포기</button>
   </>
 }

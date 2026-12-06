@@ -36,7 +36,7 @@ export function validateBackup(raw: unknown): ValidatedBackup {
   }
   const version = raw.backupFormatVersion
   if (version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5 &&
-      version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10) {
+      version !== 6 && version !== 7 && version !== 8 && version !== 9 && version !== 10 && version !== 11) {
     invalid('backupFormatVersion', '지원하지 않는 백업 버전입니다. 백업을 만든 앱의 버전을 확인하세요.')
   }
   const envelope = fields(raw, [
@@ -81,6 +81,9 @@ export function validateBackup(raw: unknown): ValidatedBackup {
       if (isObject(race) && race.recordVersion !== 1 && !(version >= 3 && race.recordVersion === RACE_VERSION) &&
         !(version >= 8 && race.recordVersion === MANUAL_RACE_VERSION)) invalid(path, '지원하지 않는 경쟁 기록 버전입니다.')
       if (!validRace(race)) invalid(path, '저장된 경쟁 계획, 상태 또는 결과가 올바르지 않습니다.')
+      if (version < 11 && (race.status === 'paused' || Object.hasOwn(race, 'timing'))) {
+        invalid(path, '일시정지와 실행 시간 기록은 백업 v11 이상에서 읽을 수 있습니다.')
+      }
       if (version < 8 && race.plan.problemSet.sourceType !== undefined) invalid(path, '등록 방식을 기록한 경쟁은 백업 v8 이상에서 읽을 수 있습니다.')
       if (raceIds.has(race.id)) invalid(path, '같은 경쟁 ID가 백업에 여러 번 있습니다.')
       raceIds.add(race.id)
