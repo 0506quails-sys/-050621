@@ -278,6 +278,24 @@ test('30 seconds of running and 20 more count as 50 across a ten-minute pause, o
   const reopened = await context.newPage()
   await freezeClock(reopened, resumedAt)
   await reopened.goto(new URL(home, raceUrl).href)
+  await expect(button(reopened, '이어하기')).toBeVisible()
+  // Commit the clock-only update a second tab could make after the home screen reads the pause.
+  await reopened.evaluate(id => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open('study-pace')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const tx = db.transaction('raceSessions', 'readwrite')
+      const store = tx.objectStore('raceSessions')
+      const get = store.get(id)
+      get.onsuccess = () => {
+        const race = get.result
+        store.put({ ...race, revision: race.revision + 1, clock: { ...race.clock, observedAt: Date.now() } })
+      }
+      tx.oncomplete = () => { db.close(); resolve() }
+      tx.onabort = () => { db.close(); reject(tx.error) }
+    }
+  }), original.id)
   await button(reopened, '이어하기').tap()
   await expect(heading(reopened, '경쟁 중')).toBeVisible()
   expect(reopened.url()).toBe(raceUrl)

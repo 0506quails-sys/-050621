@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ManualProblemInput, ManualProblemSet, ProblemSet, ProblemTimeSource } from './domain/problems'
 import { createRepository, storageMessage } from './storage/repository'
+import { RaceChangedError } from './storage/races'
 import { ProblemInfo, QuestionTable } from './features/Problems'
 import { ManualSetActions, ManualSetEditor, StudySets } from './features/ManualSets'
 import { Register } from './features/Register'
@@ -273,12 +274,21 @@ function App() {
   }
 
   async function resumeFromHome(race: RaceSession) {
-    if (!beginWrite()) return
+    const timing = race.timing
+    if (race.status !== 'paused' || !timing || !beginWrite()) return
     const at = Date.now()
     const route = navigation.current.current
     setFeedback(undefined)
     try {
-      const resumed = await repository.updateRace(race.id, race.revision, { type: 'resume' }, at)
+      const resume = (revision: number) => repository.updateRace(race.id, revision, { type: 'resume' }, at)
+      const resumed = await resume(race.revision).catch(async cause => {
+        if (!(cause instanceof RaceChangedError)) throw cause
+        const current = await repository.race(race.id)
+        // A clock checkpoint can advance the revision without changing the pause.
+        if (current?.status !== 'paused' || current.timing?.pausedAt !== timing.pausedAt ||
+            current.timing?.activeMilliseconds !== timing.activeMilliseconds) throw cause
+        return resume(current.revision)
+      })
       onRaceChanged(resumed)
       if (resumed.status !== 'running') throw new Error('경쟁을 이어갈 수 없습니다. 기기 시각을 확인하고 다시 시도하세요.')
       if (navigation.current.current === route) navigation.show({ kind: 'race', id: resumed.id })
