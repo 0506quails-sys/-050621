@@ -1,5 +1,6 @@
 import { formatDuration, formatRecordDate, nextRaceDisplayTick, outcomeLabels, scoreNumber } from './presentation'
 import { useEffect, useRef, useState } from 'react'
+import { OpponentGauge } from './OpponentGauge'
 import { CLOCK_CHECKPOINT_MS, clockSignal, effectiveElapsedSeconds, isActive, MAX_DRAFT_LENGTH, opponentProgress,
   type ClockSignal, type RaceAction, type RaceSession } from '../domain/race'
 import type { DifficultyCounts } from '../domain/problems'
@@ -46,8 +47,8 @@ function message(cause: unknown) {
   return cause instanceof Error && !(cause instanceof DOMException) ? cause.message : storageMessage(cause)
 }
 
-function displayClock(race: RaceSession, wall = Date.now()) {
-  return { wall, runStartedAt: race.timing?.runStartedAt ?? race.startedAt }
+function displayClock(race: RaceSession, wall = Date.now(), live = false) {
+  return { wall, runStartedAt: race.timing?.runStartedAt ?? race.startedAt, live }
 }
 
 export function RaceRecord({ race, opponent, onHome }: { race: RaceSession; opponent: string; onHome: () => void }) {
@@ -166,7 +167,11 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
       const next = await repository.updateRace(previous.id, previous.revision, action, at, observed)
       if (observed === clockEvent.current) clockEvent.current = undefined
       syncDraft(previous, next, action.type === 'manual-draft' || action.type === 'manual-grade' ? action.counts : undefined)
-      setClock(displayClock(next))
+      if (next.status !== previous.status) {
+        const pauseOnNewCompletion = next.status === 'paused' && !observed &&
+          opponentProgress(next.plan, effectiveElapsedSeconds(next, at)).completed > seen.current
+        setClock(displayClock(next, Date.now(), pauseOnNewCompletion))
+      }
       callbacks.current.onChanged(next)
       const timeActionBlocked = (next.status === 'running' && (action.type === 'pause' || action.type === 'complete')) ||
         (next.status === 'paused' && action.type === 'resume')
@@ -213,9 +218,9 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
       previous = sample
       wasVisible = visible
       const session = current.current
-      if (session.status === 'running') setClock(displayClock(session, sample.wall))
       if (session.status === 'running' || session.status === 'paused') {
         const { completed } = opponentProgress(session.plan, effectiveElapsedSeconds(session, sample.wall))
+        if (session.status === 'running') setClock(displayClock(session, sample.wall, live && completed > seen.current))
         if (session.status === 'running' && live && completed === seen.current + 1) {
           setNotice(session.plan.problemSet.sourceType === 'manual' ? String(completed) : session.plan.questions[completed - 1].number)
           window.clearTimeout(noticeTimer)
@@ -295,7 +300,8 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
   }
 
   if (!active) return <RaceRecord race={race} opponent={opponent} onHome={onHome} />
-  const wall = clock.runStartedAt === (race.timing?.runStartedAt ?? race.startedAt) ? clock.wall : Date.now()
+  const clockMatches = clock.runStartedAt === (race.timing?.runStartedAt ?? race.startedAt)
+  const wall = clockMatches ? clock.wall : Date.now()
   const elapsed = effectiveElapsedSeconds(race, wall)
   const progress = opponentProgress(race.plan, race.userElapsedSeconds === undefined ? elapsed : race.plan.totalSeconds)
   const blocked = pending || writing
@@ -323,10 +329,10 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
         <h2>{opponent}</h2>
         <dl className="restore-totals opponent-stats">
           <div><dt>경쟁자 상태</dt><dd>{progress.status}</dd></div>
-          <div><dt>경쟁자 완료</dt><dd>{progress.completed} / {race.plan.questions.length}문제</dd></div>
         </dl>
-        <progress aria-label="경쟁자 완료 문항" value={progress.completed} max={race.plan.questions.length}
-          className="race-progress" />
+        <OpponentGauge completed={progress.completed} total={race.plan.questions.length} shown={shown}
+          live={clockMatches && clock.live}
+          phase={race.status === 'running' || race.status === 'paused' ? race.status : 'settled'} />
         {progress.status === '막힘' && <p>상대가 잠시 고민 중</p>}
         {progress.completed === race.plan.questions.length - 1 && <p><strong>상대에게 마지막 한 문제가 남았어요</strong></p>}
         {progress.status === '완료' && <p><strong>상대 풀이 완료</strong> · 정확도까지 채점한 뒤 승패가 결정돼요</p>}

@@ -154,12 +154,63 @@ button.back-button { padding-inline: 12px; }
 .opponent-race { background: #edf2ff; padding: .85rem 1rem; border-radius: .8rem; margin: .75rem 0; }
 .opponent-race h2 { margin: 0 0 .4rem; }
 .opponent-stats dd { font-weight: 750; font-size: 1.12rem; }
+.opponent-gauge-label { margin: .65rem 0 .35rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.opponent-gauge-semantic { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.opponent-gauge {
+  position: relative;
+  width: 100%;
+  height: 32px;
+  overflow: hidden;
+  border: 1px solid #568575;
+  border-radius: 999px;
+  background: #deefe8;
+}
+.opponent-gauge-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  overflow: hidden;
+  border-radius: inherit;
+  background: linear-gradient(180deg, #187a70, #08605d);
+}
+.opponent-gauge-edge {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(2.25rem, 100%);
+  opacity: 0;
+  background: linear-gradient(90deg, transparent, #c8fff12e);
+}
+.opponent-gauge-edge::before {
+  content: '';
+  position: absolute;
+  inset: 2px 4px 2px 15%;
+  border-right: 2px solid #d1fff299;
+  border-radius: 50%;
+  transform: rotate(-9deg);
+}
+.opponent-gauge-edge::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 10px;
+  width: 4px;
+  height: 2px;
+  border-radius: 50%;
+  background: #eafff6b3;
+}
 .opponent-notice { margin: .65rem 0 .2rem; font-weight: 700; animation: opponent-notice-in 180ms ease-out; }
 @keyframes opponent-notice-in {
   from { opacity: .4; transform: translateY(.2rem); }
   to { opacity: 1; transform: translateY(0); }
 }
-@media (prefers-reduced-motion: reduce) { .opponent-notice { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .opponent-notice { animation: none; }
+  .opponent-gauge-edge { display: none; }
+}
+@media (forced-colors: active) {
+  .opponent-gauge { forced-color-adjust: none; background: Canvas; border-color: ButtonText; }
+  .opponent-gauge-fill { background: Highlight; }
+  .opponent-gauge-edge { display: none; }
+}
 
 /* Shared palette and layouts across the study and ecosystem screens. */
 :root {

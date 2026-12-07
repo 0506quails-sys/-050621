@@ -95,6 +95,8 @@ test('starts only after preparation, resumes, fast-forwards, and reveals one res
   await expect(page.getByRole('heading', { name: '채점하기', exact: true })).toBeVisible()
   const opponent = page.getByText('경쟁자 상태', { exact: true }).locator('..').locator('dd')
   await expect(opponent).toHaveText('완료')
+  await expect(progress(page)).toHaveAttribute('value', '3')
+  expect(await page.locator('.opponent-gauge-fill').evaluate(fill => fill.getAnimations().length)).toBe(0)
   await expect(page.getByText('남은 경쟁자 행동을 빨리감기했습니다.')).toBeVisible()
   await assertNoResults(page)
   const timer = page.getByText('내 경과 시간', { exact: true }).locator('..').locator('dd')
@@ -206,6 +208,88 @@ test('uses wall-clock boundaries, then refreshes the displayed time on focus and
   await expect(page.getByRole('heading', { name: '채점하기' })).toBeVisible()
   await page.clock.fastForward(2500)
   await expect(timer).toHaveText('01:05')
+})
+
+test('the opponent gauge fills linearly from its visible level and holds that level while paused', async ({ page }) => {
+  const startedAt = Date.parse('2030-01-01T00:00:01Z')
+  await freezeClock(page, startedAt)
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (...args) {
+      const animation = animate.apply(this, args)
+      // Keep the real transition available for samples even on busy browser workers.
+      if (this.classList.contains('opponent-gauge-fill')) animation.playbackRate = 0.02
+      return animation
+    }
+  })
+  await prepare(page, 30)
+  const finishes = await page.evaluate(() => new Promise<number[]>((resolve, reject) => {
+    const open = indexedDB.open('study-pace')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const tx = db.transaction('raceSessions')
+      const active = tx.objectStore('raceSessions').index('active').get(1)
+      tx.oncomplete = () => {
+        db.close()
+        resolve(active.result.plan.questions.map(({ completedAtSeconds }: { completedAtSeconds: number }) => Math.ceil(completedAtSeconds * 1000)))
+      }
+      tx.onabort = () => { db.close(); reject(tx.error) }
+    }
+  }))
+  await button(page, '경쟁 시작').tap()
+  const gauge = page.locator('.opponent-gauge')
+  const fill = page.locator('.opponent-gauge-fill')
+  const fillWidth = () => fill.evaluate(element => element.getBoundingClientRect().width)
+  await expect(progress(page)).toHaveAttribute('value', '0')
+  await expect(gauge).toHaveCSS('height', '32px')
+  const trackWidth = await gauge.evaluate(element => element.clientWidth)
+  await page.clock.runFor(finishes[0] - 1)
+  expect(await fillWidth()).toBe(0)
+  await page.clock.runFor(1)
+  await expect(progress(page)).toHaveAttribute('value', '1')
+  await expect(page.getByText('상대 완료 1/3문제 · 33.3%', { exact: true })).toBeVisible()
+  const linear = await fill.evaluate(element => {
+    const [animation] = element.getAnimations()
+    const timing = animation.effect!.getTiming()
+    animation.pause()
+    const widths = [0, 125, 250, 375].map(time => {
+      animation.currentTime = time
+      return element.getBoundingClientRect().width
+    })
+    animation.currentTime = 125
+    animation.play()
+    return { duration: timing.duration, widths }
+  })
+  expect(linear.duration).toBe(500)
+  linear.widths.forEach((width, index) => expect(Math.abs(width - trackWidth * index / 12)).toBeLessThan(2))
+
+  await button(page, '잠시 중단').tap()
+  await expect(heading(page, '일시정지 중')).toBeVisible()
+  const held = await fillWidth()
+  await page.clock.fastForward(600_000)
+  expect(await fillWidth()).toBeCloseTo(held, 1)
+  await button(page, '이어하기').tap()
+  await expect(heading(page, '경쟁 중')).toBeVisible()
+  await expect.poll(fillWidth).toBeGreaterThan(held)
+
+  await page.clock.runFor(finishes[1] - finishes[0])
+  await expect(progress(page)).toHaveAttribute('value', '2')
+  const retargeted = await fill.evaluate(element => {
+    const [animation] = element.getAnimations()
+    animation.pause()
+    animation.currentTime = 0
+    return element.getBoundingClientRect().width
+  })
+  expect(retargeted).toBeGreaterThanOrEqual(held - 1)
+  expect(retargeted).toBeLessThan(trackWidth / 3)
+
+  await back(page).tap()
+  await page.clock.runFor(finishes[2] - finishes[1])
+  await resume(page).tap()
+  await expect(progress(page)).toHaveAttribute('value', '3')
+  expect(await fill.evaluate(element => element.getAnimations().length)).toBe(0)
+  expect(await fillWidth()).toBeCloseTo(trackWidth, 0)
 })
 
 test('30 seconds of running and 20 more count as 50 across a ten-minute pause, offline reload and paused backup', async ({ page, context, browser }) => {
