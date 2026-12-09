@@ -253,7 +253,7 @@ textarea, .time-fields input, .reward-form input { background: #fffdf6; border-c
   margin-block: 1rem;
 }
 .home-daily-grid > .goal-home { margin: 0; }
-.race-daily-heading { align-items: center; }
+.race-daily-heading { grid-template-columns: minmax(9rem, 1fr) minmax(0, 2fr); align-items: center; }
 .daily-quote {
   min-width: 0;
   margin: 0;
