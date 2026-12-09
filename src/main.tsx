@@ -10,7 +10,10 @@ import { isActive, type RaceSession } from './domain/race'
 import type { RewardSummary } from './domain/rewards'
 import { Rewards } from './features/Rewards'
 import { RaceRecord, RaceView } from './features/Race'
-import { useEffect, useRef, useState } from 'react'
+import { DailyQuote } from './features/DailyQuote'
+import { useRaceCountdown } from './features/useRaceCountdown'
+import { selectDailyQuote } from './domain/quotes'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ManualProblemInput, ManualProblemSet, ProblemSet, ProblemTimeSource } from './domain/problems'
 import { createRepository, storageMessage } from './storage/repository'
@@ -382,6 +385,48 @@ function App() {
   const activeRace = races?.find(race => isActive(race.status))
   const viewedRace = page.kind === 'race' ? races?.find(item => item.id === page.id) : undefined
   const mountedRace = activeRace ?? viewedRace
+  const quote = selectDailyQuote(today)
+  const countdownMain = useRef<HTMLElement>(null)
+  const countdownCancel = useRef<() => void>(() => {})
+  const countdown = useRaceCountdown({
+    race: viewedRace,
+    shown: page.kind === 'race',
+    async verifyPrepared(id) {
+      const latest = await repository.race(id)
+      if (latest) onRaceChanged(latest)
+      return latest?.status === 'prepared'
+    },
+    async start(mayStart, signal) {
+      if (!viewedRace || !mayStart()) return
+      if (!beginWrite()) throw new Error('저장 작업이 끝난 뒤 경쟁 시작을 다시 눌러 주세요.')
+      try {
+        const latest = await repository.updateRace(viewedRace.id, viewedRace.revision, { type: 'start' }, undefined, undefined, {
+          signal,
+          allowed: () => {
+            const route = navigation.current.current
+            return route.kind === 'race' && route.id === viewedRace.id && mayStart()
+          },
+        })
+        onRaceChanged(latest)
+      } catch (error) {
+        if (error instanceof RaceChangedError) {
+          const latest = await repository.race(viewedRace.id)
+          if (latest) onRaceChanged(latest)
+        }
+        if (error instanceof DOMException && !signal.aborted) throw new Error(storageMessage(error))
+        throw error
+      } finally { endWrite() }
+    },
+    onError(error) { setFeedback({ route: page, text: error, error: true }) },
+  })
+  countdownCancel.current = countdown.cancel
+  const countdownVisible = countdown.active && page.kind === 'race' && viewedRace?.status === 'prepared'
+  useLayoutEffect(() => {
+    if (!countdownVisible) return
+    const cleanup = navigation.guardBack(() => countdownCancel.current())
+    countdownMain.current?.focus()
+    return cleanup
+  }, [countdownVisible])
   const blockUpdate = !records || !races || Boolean(listError || raceError || activeRace)
     || writing || generating || exporting || registerDirty || manualCreateDirty || manualEditDirty || restoreDirty || rewardDirty || goalDirty || ecosystemDirty
     || records.some(set => (set.sourceType !== 'manual' || !set.archived) &&
@@ -436,7 +481,7 @@ function App() {
   const resting = page.kind === 'ecosystem' && rest
 
   return <>
-    {!resting && <header className="masthead">
+    {!resting && !countdownVisible && <header className="masthead">
       <div className="brand">
         <button type="button" className="plain brand-link" disabled={writing} onClick={goHome} aria-label="풀이 노트 홈">
           <img src={`${import.meta.env.BASE_URL}icons/icon-192.png`} alt="" width={34} height={34} />풀이 노트
@@ -449,15 +494,18 @@ function App() {
         </nav>
       </div>
     </header>}
-    <main tabIndex={-1} ref={main} inert={applyingUpdate} className={resting ? 'resting-main' : undefined}>
+    <main tabIndex={-1} ref={main} inert={applyingUpdate || countdownVisible} hidden={countdownVisible} className={resting ? 'resting-main' : undefined}>
       {feedback?.route === page && <p className={feedback.error ? 'error callout' : 'success callout'}
         role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
       {page.kind !== 'home' && !resting && <button type="button" className="plain back-button" aria-label="뒤로" disabled={writing}
         onClick={() => { if (!writePending.current && !updatePending.current) navigation.back() }}>← 뒤로</button>}
       {writing && page.kind !== 'register' && page.kind !== 'restore' && <p role="status">저장 작업을 완료하는 중입니다.</p>}
       {page.kind === 'home' && <>
-        <GoalHome data={goals} today={today} writing={writing} goalsError={goalsError}
-          onList={() => navigate({ kind: 'goals' })} onDetail={openGoal} onCheck={checkGoal} />
+        <div className="home-daily-grid">
+          <GoalHome data={goals} today={today} writing={writing} goalsError={goalsError}
+            onList={() => navigate({ kind: 'goals' })} onDetail={openGoal} onCheck={checkGoal} />
+          <DailyQuote quote={quote} />
+        </div>
         {raceError && <p role="alert" className="error">{raceError}</p>}
         <div className="heading study-heading">
           <h1>문제 세트</h1>
@@ -597,11 +645,18 @@ function App() {
       {mountedRace && <div hidden={viewedRace?.id !== mountedRace.id}>
         <RaceView key={mountedRace.id} race={mountedRace} opponent={opponentName(raceNameKey(mountedRace))} repository={repository} onChanged={onRaceChanged}
           beginWrite={beginWrite} endWrite={endWrite} writing={writing} shown={viewedRace?.id === mountedRace.id}
-          onHome={goHome} rewards={rewardError ? undefined : rewards} />
+          onHome={goHome} rewards={rewardError ? undefined : rewards} quote={quote}
+          countdownPending={countdown.pending} onStart={() => { setFeedback(undefined); countdown.begin() }} />
       </div>}
       {viewedRace && mountedRace?.id !== viewedRace.id && <RaceRecord race={viewedRace} opponent={opponentName(raceNameKey(viewedRace))} onHome={goHome} />}
     </main>
-    {!resting && <PwaPanel blockUpdate={blockUpdate} applying={applyingUpdate} message={updateMessage} onApply={worker => void update(worker)} />}
+    {countdownVisible && <main className="race-countdown" tabIndex={-1} ref={countdownMain} aria-label="경쟁 시작 준비 중">
+      <DailyQuote quote={quote} variant="countdown" />
+      <p className="race-countdown-number" role="timer" aria-live="polite">{countdown.seconds}</p>
+      <button type="button" className="plain" onClick={countdown.cancel}>시작 취소</button>
+    </main>}
+    {!resting && !countdownVisible && <PwaPanel blockUpdate={blockUpdate} applying={applyingUpdate} message={updateMessage}
+      onApply={worker => void update(worker)} />}
   </>
 }
 

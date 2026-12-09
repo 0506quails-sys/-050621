@@ -18,11 +18,17 @@ export class RaceActiveError extends Error {
   constructor() { super('이미 진행 중인 경쟁이 있습니다. 목록에서 기존 경쟁으로 돌아가세요.') }
 }
 
+interface StartGuard {
+  allowed: () => boolean
+  signal: AbortSignal
+}
+
 export interface RaceRepository {
   races(): Promise<RaceSession[]>
   race(id: string): Promise<RaceSession | undefined>
   prepareRace(candidateId: string, problemId: string, expected: number, source?: TimeSource, roundMemo?: string): Promise<RaceSession>
-  updateRace(id: string, revision: number, action: RaceAction, at?: number, signal?: ClockSignal): Promise<RaceSession>
+  updateRace(id: string, revision: number, action: RaceAction, at?: number, signal?: ClockSignal,
+    startGuard?: StartGuard): Promise<RaceSession>
 }
 
 export function createRaceStore(db: IDBDatabase) {
@@ -75,14 +81,26 @@ export function raceRepository(open: () => Promise<IDBDatabase>, createId: () =>
         return race
       })
     },
-    async updateRace(id, revision, action, at, signal) {
+    async updateRace(id, revision, action, at, signal, startGuard) {
       const canAward = action.type === 'grade' || action.type === 'manual-grade' || action.type === 'observe'
-      const transaction = (await open()).transaction(canAward ? [RACES, REWARDS] : RACES, 'readwrite')
+      const database = await open()
+      const guard = action.type === 'start' ? startGuard : undefined
+      if (guard?.signal.aborted) throw new DOMException('Start cancelled', 'AbortError')
+      const transaction = database.transaction(canAward ? [RACES, REWARDS] : RACES, 'readwrite')
+      const abortStart = () => {
+        try { transaction.abort() }
+        catch { /* IndexedDB has already finished committing. */ }
+      }
+      guard?.signal.addEventListener('abort', abortStart, { once: true })
       const store = transaction.objectStore(RACES)
       const request = store.get(id)
       return afterRead(transaction, request, () => {
         const current = readRace(request.result)
-        if (current.revision !== revision) throw new RaceChangedError()
+        if (guard) {
+          if (!guard.allowed()) return current
+          // Clock observations can update a prepared race's revision during the countdown.
+          if (current.status !== 'prepared') throw new RaceChangedError()
+        } else if (current.revision !== revision) throw new RaceChangedError()
         const next = transitionRace(current, action, at ?? now(), signal)
         if (next !== current) {
           store.put(readRace(next))
@@ -90,7 +108,7 @@ export function raceRepository(open: () => Promise<IDBDatabase>, createId: () =>
           if (credit) transaction.objectStore(REWARDS).put(credit)
         }
         return next
-      })
+      }).finally(() => guard?.signal.removeEventListener('abort', abortStart))
     },
   }
 }

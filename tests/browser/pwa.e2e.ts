@@ -1,3 +1,4 @@
+import { startPreparedRace } from './raceHelpers'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -98,6 +99,9 @@ async function checkForUpdate(page: Page) {
 }
 
 test('project-path PWA loads and completes an offline race, personalization and backup round trip', async ({ context, page, request, site }) => {
+  const startedAt = Date.parse('2030-01-01T00:00:04Z')
+  await page.clock.install({ time: startedAt - 4000 })
+  await page.clock.pauseAt(startedAt - 3000)
   await page.goto(site.url)
   await expect(ready(page)).toBeVisible()
   const url = new URL(await page.locator('link[rel="manifest"]').getAttribute('href') ?? '', site.url)
@@ -123,15 +127,14 @@ test('project-path PWA loads and completes an offline race, personalization and 
   })).toEqual([404, null])
   await registerProblem(page)
   await prepareRace(page)
-  const startedAt = Date.now()
-  await page.clock.setFixedTime(startedAt)
-  await button(page, '경쟁 시작').click()
+  await startPreparedRace(page, true)
   await expect(heading(page, '경쟁 중')).toBeVisible()
   const raceUrl = page.url()
   await page.close()
   const reopened = await context.newPage()
-  await reopened.clock.setFixedTime(startedAt + 5000)
   await reopened.goto(raceUrl)
+  await reopened.clock.setSystemTime(startedAt + 5000)
+  await reopened.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(heading(reopened, '경쟁 중')).toBeVisible()
   await expect(reopened.getByText('내 경과 시간', { exact: true }).locator('..')).toContainText('00:05')
   await button(reopened, '내 풀이 완료').click()
@@ -168,7 +171,7 @@ test('explicit update protects tabs, active races and drafts, preserves plans an
   await checkForUpdate(page)
   const apply = button(page, '업데이트 적용')
   await expect(apply).toBeDisabled()
-  await button(page, '경쟁 시작').click()
+  await startPreparedRace(page)
   await expect(heading(page, '경쟁 중')).toBeVisible()
   await expect(apply).toBeDisabled()
   await button(page, '잠시 중단').click()

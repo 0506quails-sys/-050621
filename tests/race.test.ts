@@ -136,6 +136,36 @@ test('checks active count and revision across tabs, resumes exact plan after ina
   expect(await repo.races()).toEqual([completed])
 })
 
+test('cancels a guarded start without writing and commits once using the latest prepared clock observation', async () => {
+  let now = origin
+  const { repo, problem, factory, candidate } = await create(() => now)
+  const ready = await repo.prepareRace(candidate.id, problem.id, expected)
+  const other = createRepository(factory, () => now)
+  const guard = { allowed: () => true, signal: new AbortController().signal }
+  now += 5000
+  const observed = await other.updateRace(ready.id, ready.revision, { type: 'observe' })
+  expect(observed.revision).toBeGreaterThan(ready.revision)
+  const attempt = new AbortController()
+  const put = IDBObjectStore.prototype.put
+  const interrupted = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+    const request = put.apply(this, args)
+    if (this.name === 'raceSessions') request.addEventListener('success', () => attempt.abort())
+    return request
+  })
+  try {
+    await expect(repo.updateRace(ready.id, ready.revision, { type: 'start' }, undefined, undefined,
+      { ...guard, signal: attempt.signal })).rejects.toMatchObject({ name: 'AbortError' })
+  } finally { interrupted.mockRestore() }
+  expect(await repo.race(ready.id)).toEqual(observed)
+  expect(await repo.updateRace(ready.id, ready.revision, { type: 'start' }, undefined, undefined,
+    { ...guard, allowed: () => false })).toEqual(observed)
+  const started = await repo.updateRace(ready.id, ready.revision, { type: 'start' }, undefined, undefined, guard)
+  expect(started).toMatchObject({ status: 'running', startedAt: now, plan: ready.plan })
+  await expect(other.updateRace(ready.id, ready.revision, { type: 'start' }, undefined, undefined, guard))
+    .rejects.toBeInstanceOf(RaceChangedError)
+  expect(await repo.race(ready.id)).toEqual(started)
+})
+
 test('quota and aborted writes roll back preparation, start and final result', async () => {
   const { repo, problem, candidate } = await create(() => origin)
   const add = IDBObjectStore.prototype.add

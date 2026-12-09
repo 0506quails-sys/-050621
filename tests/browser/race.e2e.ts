@@ -1,6 +1,8 @@
+import { startPreparedRace } from './raceHelpers'
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import type { BackupEnvelope } from '../../src/domain/backup'
+import type { RaceSession } from '../../src/domain/race'
 
 const sample = JSON.parse(await readFile(new URL('../../examples/algebra.json', import.meta.url), 'utf8'))
 const home = '/study-pace/'
@@ -11,10 +13,26 @@ const heading = (page: Page, name: string) => page.getByRole('heading', { name, 
 const timer = (page: Page) => page.getByText('내 경과 시간', { exact: true }).locator('..').locator('dd')
 const progress = (page: Page) => page.getByRole('progressbar', { name: '경쟁자 완료 문항' })
 const notice = (page: Page) => page.locator('.opponent-notice')
+const quote = (page: Page) => page.locator('[data-quote-id]:visible')
+const countdown = (page: Page) => page.locator('.race-countdown-number')
 
 async function freezeClock(page: Page, fixed: number) {
   await page.clock.install({ time: fixed - 1000 })
   await page.clock.pauseAt(fixed)
+}
+
+async function storedRaces(page: Page) {
+  return page.evaluate(() => new Promise<RaceSession[]>((resolve, reject) => {
+    const open = indexedDB.open('study-pace')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const tx = db.transaction('raceSessions')
+      const query = tx.objectStore('raceSessions').getAll()
+      tx.oncomplete = () => { db.close(); resolve(query.result) }
+      tx.onabort = () => { db.close(); reject(tx.error) }
+    }
+  }))
 }
 
 async function getBackup(page: Page) {
@@ -56,6 +74,123 @@ async function prepare(page: Page, totalSeconds = 30) {
   return name
 }
 
+test.describe('daily quote and race countdown', () => {
+  test.use({ timezoneId: 'UTC' })
+
+  test('keeps the daily quote consistent and starts exactly once after 3→2→1, including across Seoul midnight offline', async ({ page, context }) => {
+    const began = Date.parse('2030-01-01T14:59:55Z')
+    await freezeClock(page, began)
+    await page.goto(home)
+    await expect(quote(page)).toBeVisible()
+    const initialQuote = (await quote(page).getAttribute('data-quote-id'))!
+    expect(initialQuote).toBeTruthy()
+    await expect(page.getByText('오프라인 사용 준비됨', { exact: true })).toBeVisible()
+    await prepare(page)
+    await expect(quote(page)).toHaveAttribute('data-quote-id', initialQuote)
+    const [prepared] = await storedRaces(page)
+    await context.setOffline(true)
+
+    await button(page, '경쟁 시작').evaluate((element: HTMLButtonElement) => { element.click(); element.click() })
+    await expect(countdown(page)).toHaveText('3')
+    await expect(quote(page)).toHaveAttribute('data-quote-id', initialQuote)
+    await expect(page.getByRole('banner')).toBeHidden()
+    await expect(timer(page)).toBeHidden()
+    await page.clock.runFor(1000)
+    await expect(countdown(page)).toHaveText('2')
+    await page.clock.runFor(1000)
+    await expect(countdown(page)).toHaveText('1')
+    await page.clock.runFor(999)
+    expect(await storedRaces(page)).toMatchObject([{ id: prepared.id, status: 'prepared', plan: prepared.plan }])
+    expect((await storedRaces(page))[0].startedAt).toBeUndefined()
+
+    await page.clock.runFor(1)
+    await expect(heading(page, '경쟁 중')).toBeVisible()
+    await expect(timer(page)).toHaveText('00:00')
+    await expect(progress(page)).toHaveAttribute('value', '0')
+    await expect(quote(page)).toHaveAttribute('data-quote-id', initialQuote)
+    await page.clock.runFor(2000)
+    await expect(quote(page)).not.toHaveAttribute('data-quote-id', initialQuote)
+    const nextQuote = (await quote(page).getAttribute('data-quote-id'))!
+    await expect(timer(page)).toHaveText('00:02')
+    expect(await storedRaces(page)).toMatchObject([{ id: prepared.id, status: 'running', plan: prepared.plan, startedAt: began + 3000 }])
+
+    await button(page, '학습').tap()
+    await expect(quote(page)).toHaveAttribute('data-quote-id', nextQuote)
+    await page.reload()
+    await expect(quote(page)).toHaveAttribute('data-quote-id', nextQuote)
+    await resume(page).tap()
+    await expect(quote(page)).toHaveAttribute('data-quote-id', nextQuote)
+    await expect(timer(page)).toHaveText('00:02')
+  })
+
+  test('cancels on back, reload and hidden tab, rejects a second tab and recovers from a start write failure', async ({ page, context }) => {
+    test.setTimeout(45_000)
+    const began = Date.parse('2030-01-01T00:00:01Z')
+    await freezeClock(page, began)
+    await prepare(page)
+    const raceUrl = page.url()
+
+    await button(page, '경쟁 시작').tap()
+    await expect(countdown(page)).toHaveText('3')
+    await page.goBack()
+    await expect(countdown(page)).toBeHidden()
+    await expect(heading(page, '경쟁 준비')).toBeVisible()
+    await expect(page).toHaveURL(raceUrl)
+    await page.clock.runFor(3500)
+    expect((await storedRaces(page))[0]).toMatchObject({ status: 'prepared' })
+
+    await button(page, '경쟁 시작').tap()
+    await expect(countdown(page)).toHaveText('3')
+    await page.reload()
+    await expect(heading(page, '경쟁 준비')).toBeVisible()
+    await page.clock.runFor(3500)
+    expect((await storedRaces(page))[0].startedAt).toBeUndefined()
+
+    const second = await context.newPage()
+    try {
+      await freezeClock(second, began + 7000)
+      await second.goto(raceUrl)
+      // Exercise lock contention even if this browser automatically hides background tabs.
+      for (const tab of [page, second]) await tab.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+        Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+      })
+      await button(page, '경쟁 시작').evaluate((element: HTMLButtonElement) => element.click())
+      await expect(countdown(page)).toHaveText('3')
+      await button(second, '경쟁 시작').evaluate((element: HTMLButtonElement) => element.click())
+      await expect(second.getByRole('alert')).toBeVisible()
+      await expect(countdown(second)).toBeHidden()
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      await expect(countdown(page)).toBeHidden()
+      await page.clock.runFor(3500)
+      expect((await storedRaces(page))[0].startedAt).toBeUndefined()
+    } finally { await second.close() }
+
+    await page.reload()
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (this.name === 'raceSessions' && value.status === 'running') throw new DOMException('Test quota error', 'QuotaExceededError')
+        return put.call(this, value, key)
+      }
+      window.addEventListener('restore-race-put', () => { IDBObjectStore.prototype.put = put }, { once: true })
+    })
+    await button(page, '경쟁 시작').tap()
+    await expect(countdown(page)).toHaveText('3')
+    await page.clock.runFor(3000)
+    await expect(page.getByRole('alert')).toContainText('공간이 부족')
+    await expect(heading(page, '경쟁 준비')).toBeVisible()
+    expect((await storedRaces(page))[0].startedAt).toBeUndefined()
+    await page.evaluate(() => window.dispatchEvent(new Event('restore-race-put')))
+    await startPreparedRace(page, true)
+    expect(await storedRaces(page)).toMatchObject([{ status: 'running', startedAt: began + 16_500 }])
+  })
+})
+
 test('starts only after preparation, resumes, fast-forwards, and reveals one result immediately after grading', async ({ page }) => {
   await page.clock.install({ time: new Date('2030-01-01T00:00:00Z') })
   const opponentName = await prepare(page)
@@ -81,7 +216,7 @@ test('starts only after preparation, resumes, fast-forwards, and reveals one res
   expect(selectedPlan.prepared).toEqual(selectedPlan.candidate)
   await page.clock.fastForward(120000)
   await expect(page.getByText('내 경과 시간')).toHaveCount(0)
-  await page.getByRole('button', { name: '경쟁 시작', exact: true }).tap()
+  await startPreparedRace(page, true)
   await expect(page.getByRole('heading', { name: '경쟁 중' })).toBeVisible()
   await expect(page.getByRole('button', { name: '내 풀이 완료' })).toBeVisible()
   await expect(page.locator('.intro:visible')).toContainText(opponentName)
@@ -174,7 +309,7 @@ test('starts only after preparation, resumes, fast-forwards, and reveals one res
 test('the opponent can complete without ending the user and cancellation is recorded', async ({ page }) => {
   await page.clock.install({ time: new Date('2030-01-01T00:00:00Z') })
   await prepare(page)
-  await page.getByRole('button', { name: '경쟁 시작', exact: true }).tap()
+  await startPreparedRace(page, true)
   await expect(page.getByRole('button', { name: '내 풀이 완료' })).toBeVisible()
   await page.clock.fastForward(60000)
   await expect(page.getByText('경쟁자 상태', { exact: true }).locator('..')).toContainText('완료')
@@ -194,14 +329,14 @@ test('uses wall-clock boundaries, then refreshes the displayed time on focus and
   await page.clock.install({ time: base })
   await page.clock.pauseAt(base + 1000)
   await prepare(page)
-  await page.getByRole('button', { name: '경쟁 시작', exact: true }).tap()
+  await startPreparedRace(page, true)
   const timer = page.getByText('내 경과 시간', { exact: true }).locator('..').locator('dd')
   await expect(timer).toHaveText('00:00')
   await page.clock.fastForward(59_999)
   await expect(timer).toHaveText('00:59')
   await page.clock.runFor(1)
   await expect(timer).toHaveText('01:00')
-  await page.clock.setSystemTime(base + 66_350)
+  await page.clock.setSystemTime(base + 69_350)
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(timer).toHaveText('01:05')
   await page.getByRole('button', { name: '내 풀이 완료' }).tap()
@@ -212,7 +347,7 @@ test('uses wall-clock boundaries, then refreshes the displayed time on focus and
 
 test('the opponent gauge fills linearly from its visible level and holds that level while paused', async ({ page }) => {
   const startedAt = Date.parse('2030-01-01T00:00:01Z')
-  await freezeClock(page, startedAt)
+  await freezeClock(page, startedAt - 3000)
   await page.addInitScript(() => {
     const animate = Element.prototype.animate
     Element.prototype.animate = function (...args) {
@@ -237,7 +372,7 @@ test('the opponent gauge fills linearly from its visible level and holds that le
       tx.onabort = () => { db.close(); reject(tx.error) }
     }
   }))
-  await button(page, '경쟁 시작').tap()
+  await startPreparedRace(page, true)
   const gauge = page.locator('.opponent-gauge')
   const fill = page.locator('.opponent-gauge-fill')
   const fillWidth = () => fill.evaluate(element => element.getBoundingClientRect().width)
@@ -296,7 +431,7 @@ test('30 seconds of running and 20 more count as 50 across a ten-minute pause, o
   const startedAt = Date.parse('2030-01-01T00:00:01Z')
   const pausedAt = startedAt + 30_000
   const resumedAt = pausedAt + 10 * 60_000
-  await freezeClock(page, startedAt)
+  await freezeClock(page, startedAt - 3000)
   await page.addInitScript(() => {
     const original = crypto.getRandomValues.bind(crypto)
     crypto.getRandomValues = array => array instanceof Uint32Array && array.length === 3 ? array.fill(13) : original(array)
@@ -304,7 +439,7 @@ test('30 seconds of running and 20 more count as 50 across a ten-minute pause, o
   await prepare(page, 90)
   await expect(page.getByText('오프라인 사용 준비됨', { exact: true })).toBeVisible()
   await context.setOffline(true)
-  await button(page, '경쟁 시작').tap()
+  await startPreparedRace(page, true)
   await expect(timer(page)).toHaveText('00:00')
   await page.clock.fastForward(30_000)
   await expect(timer(page)).toHaveText('00:30')
@@ -410,9 +545,9 @@ test('30 seconds of running and 20 more count as 50 across a ten-minute pause, o
 
 test('failed pause remains running, repeated pauses keep their time, and a stale second tab cannot resume twice', async ({ page, context }) => {
   const startedAt = Date.parse('2030-01-01T00:00:01Z')
-  await freezeClock(page, startedAt)
+  await freezeClock(page, startedAt - 3000)
   await prepare(page, 90)
-  await button(page, '경쟁 시작').tap()
+  await startPreparedRace(page, true)
   await expect(heading(page, '경쟁 중')).toBeVisible()
   await page.clock.fastForward(10_000)
   await page.evaluate(() => {

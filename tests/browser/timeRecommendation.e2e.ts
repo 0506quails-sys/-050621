@@ -1,3 +1,4 @@
+import { startPreparedRace } from './raceHelpers'
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 
@@ -24,7 +25,7 @@ async function finishPractice(page: Page, seconds: number) {
   if (previous) await expect(page.getByRole('radio', { name: previous, exact: true })).toHaveCount(0)
   await choices.first().check()
   await button(page, '이 상대와 경쟁 준비').tap()
-  await button(page, '경쟁 시작').tap()
+  await startPreparedRace(page, true)
   await expect(button(page, '내 풀이 완료')).toBeEnabled()
   await page.clock.runFor(seconds * 1000)
   await button(page, '내 풀이 완료').tap()

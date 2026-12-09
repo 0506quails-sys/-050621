@@ -245,3 +245,67 @@ textarea, .time-fields input, .reward-form input { background: #fffdf6; border-c
 .subject { color: var(--sea); }
 .study-heading { margin-top: 1rem; align-items: center; }
 .resting-main { max-width: none; padding-top: 12px; }
+
+.home-daily-grid, .race-daily-heading {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(.75rem, 2vw, 1.25rem);
+  margin-block: 1rem;
+}
+.home-daily-grid > .goal-home { margin: 0; }
+.race-daily-heading { align-items: center; }
+.daily-quote {
+  min-width: 0;
+  margin: 0;
+  color: #183d31;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.daily-quote--home, .daily-quote--race {
+  padding: clamp(.875rem, 3vw, 1.625rem);
+  border: 1px solid #cddacd;
+  border-radius: 18px;
+  background: #e7f0e5;
+}
+.daily-quote h2 { margin-bottom: .5rem; }
+.daily-quote blockquote {
+  margin: 0;
+  font-weight: 800;
+  line-height: 1.48;
+}
+.daily-quote figcaption {
+  margin-top: .46rem;
+  color: #476054;
+  font-size: .875rem;
+}
+.daily-quote--home blockquote { font-size: clamp(1.125rem, 2.25vw, 1.48rem); }
+.daily-quote--race { padding-block: .85rem; }
+.daily-quote--race blockquote { font-size: clamp(1.04rem, 2vw, 1.24rem); }
+
+.race-countdown {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: clamp(1.5rem, 6vh, 3rem);
+  min-height: 100vh;
+  min-height: 100dvh;
+  max-width: none;
+  padding: clamp(1.125rem, 5vw, 3rem);
+  text-align: center;
+  background: radial-gradient(ellipse at center, #f9faf2 0%, #e7f0e5 100%);
+}
+.daily-quote--countdown { width: min(100%, 44rem); }
+.daily-quote--countdown blockquote { font-size: clamp(1.5rem, 4vw, 3.15rem); }
+.daily-quote--countdown figcaption { margin-top: .75rem; font-size: clamp(.9rem, 2vw, 1.15rem); }
+.race-countdown-number {
+  margin: 0;
+  color: var(--forest);
+  font-size: clamp(3.6rem, 12vw, 7rem);
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  .home-daily-grid, .race-daily-heading { grid-template-columns: minmax(0, 1fr); }
+}

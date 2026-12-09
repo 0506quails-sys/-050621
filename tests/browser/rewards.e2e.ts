@@ -1,3 +1,4 @@
+import { startPreparedRace } from './raceHelpers'
 import { expect, test, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import type { RaceSession } from '../../src/domain/race'
@@ -60,7 +61,7 @@ test('mobile reward management, atomic winning points, score history, two-tab re
   await button(page, '학습').click()
   await prepare(page)
   await expect(page.getByText(`목표: ${goal}`).filter({ visible: true })).toBeVisible()
-  await button(page, '경쟁 시작').click()
+  await startPreparedRace(page)
   await button(page, '내 풀이 완료').click()
   await page.getByLabel('오답이 없으며 전부 정답임을 확인합니다').check()
   await button(page, '채점 확정').click()
@@ -129,7 +130,7 @@ test('a tablet shows live opponent events once and silently catches up after lea
   await page.clock.pauseAt(new Date('2030-01-01T00:01:00Z'))
   await page.goto(url)
   await prepare(page)
-  await button(page, '경쟁 시작').click()
+  await startPreparedRace(page, true)
   await expect(heading(page, '경쟁 중')).toBeVisible()
   const plan = await page.evaluate(() => new Promise<RaceSession['plan']>((resolve, reject) => {
     const open = indexedDB.open('study-pace')

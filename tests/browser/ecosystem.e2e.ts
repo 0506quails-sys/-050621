@@ -1,3 +1,4 @@
+import { startPreparedRace } from './raceHelpers'
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import type { BackupEnvelope } from '../../src/domain/backup'
@@ -25,8 +26,6 @@ function purchase(page: Page, species = bird) {
 }
 
 async function seedFourWins(page: Page) {
-  await page.clock.install({ time: new Date('2030-01-01T00:00:00Z') })
-  await page.clock.pauseAt(new Date('2030-01-01T00:01:00Z'))
   await button(page, '분석 JSON 등록').tap()
   await page.getByLabel('JSON 붙여넣기').fill(sample)
   await button(page, '입력 검증').tap()
@@ -40,7 +39,7 @@ async function seedFourWins(page: Page) {
     if (i === 0) await button(page, '시뮬레이션 생성').tap()
     await page.getByRole('radio').first().check()
     await button(page, '이 상대와 경쟁 준비').tap()
-    await button(page, '경쟁 시작').tap()
+    await startPreparedRace(page, true)
     if (i === 0) {
       await openEcosystem(page)
       await page.clock.runFor(1_000)
@@ -141,6 +140,8 @@ test('two tabs spend one shared reward once and habitat placement survives offli
   page, context, browser,
 }) => {
   test.setTimeout(45_000)
+  await page.clock.install({ time: new Date('2030-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2030-01-01T00:01:00Z'))
   await page.goto(appPath)
   await expect(visibleText(page, '오프라인 사용 준비됨')).toBeVisible()
   await seedFourWins(page)

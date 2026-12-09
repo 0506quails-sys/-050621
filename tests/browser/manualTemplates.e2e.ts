@@ -1,3 +1,4 @@
+import { startPreparedRace } from './raceHelpers'
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 
@@ -51,7 +52,7 @@ async function startRound(page: Page, memo: string) {
   if (await page.getByRole('radio').count() === 0) await button(page, '시뮬레이션 생성').tap()
   await page.getByRole('radio').first().check()
   await button(page, '이 상대와 경쟁 준비').tap()
-  await button(page, '경쟁 시작').tap()
+  await startPreparedRace(page)
   await button(page, '내 풀이 완료').tap()
   await expect(heading(page, '채점하기')).toBeVisible()
 }
@@ -182,7 +183,7 @@ test('offline saved sets support separate rounds, count-based grades, editing, c
     await button(restored, '시뮬레이션 생성').tap()
     await restored.getByRole('radio').first().check()
     await button(restored, '이 상대와 경쟁 준비').tap()
-    await button(restored, '경쟁 시작').tap()
+    await startPreparedRace(restored)
     await button(restored, '내 풀이 완료').tap()
     await restored.getByLabel('오답이 없으며 전부 정답임을 확인합니다').check()
     await button(restored, '채점 확정').tap()

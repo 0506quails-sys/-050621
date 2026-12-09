@@ -33,6 +33,7 @@ export function useNavigation() {
   const current = useRef(route)
   const session = useRef<number | undefined>(undefined)
   const pendingBack = useRef(false)
+  const transient = useRef<(() => void) | undefined>(undefined)
 
   useEffect(() => {
     // A reload or an externally opened link starts a new in-app history chain.
@@ -40,6 +41,11 @@ export function useNavigation() {
     window.history.replaceState({ studyPaceSession: session.current, depth: 0 }, '')
     function followBrowser() {
       pendingBack.current = false
+      if (transient.current && !window.history.state?.studyPaceTransient) {
+        const cancel = transient.current
+        transient.current = undefined
+        cancel()
+      }
       if (window.history.state?.studyPaceSession !== session.current) {
         window.history.replaceState({ studyPaceSession: session.current, depth: 0 }, '')
       }
@@ -55,6 +61,18 @@ export function useNavigation() {
       window.removeEventListener('hashchange', followBrowser)
     }
   }, [])
+
+  function guardBack(cancel: () => void) {
+    window.history.pushState({ ...window.history.state, studyPaceTransient: true }, '')
+    transient.current = cancel
+    return () => {
+      if (transient.current !== cancel) return
+      transient.current = undefined
+      if (!window.history.state?.studyPaceTransient) return
+      pendingBack.current = true
+      window.history.back()
+    }
+  }
 
   function show(next: Route, replace = false) {
     if (pendingBack.current || routeHash(next) === routeHash(current.current)) return
@@ -78,5 +96,5 @@ export function useNavigation() {
     }
   }
 
-  return { route, current, show, back }
+  return { route, current, show, back, guardBack }
 }

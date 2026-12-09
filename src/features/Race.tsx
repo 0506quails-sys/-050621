@@ -1,6 +1,8 @@
 import { formatDuration, formatRecordDate, nextRaceDisplayTick, outcomeLabels, scoreNumber } from './presentation'
 import { useEffect, useRef, useState } from 'react'
 import { OpponentGauge } from './OpponentGauge'
+import { DailyQuote } from './DailyQuote'
+import type { selectDailyQuote } from '../domain/quotes'
 import { CLOCK_CHECKPOINT_MS, clockSignal, effectiveElapsedSeconds, isActive, MAX_DRAFT_LENGTH, opponentProgress,
   type ClockSignal, type RaceAction, type RaceSession } from '../domain/race'
 import type { DifficultyCounts } from '../domain/problems'
@@ -94,7 +96,8 @@ export function RaceRecord({ race, opponent, onHome }: { race: RaceSession; oppo
   </>
 }
 
-export function RaceView({ race, opponent, repository, onChanged, beginWrite, endWrite, writing, shown, onHome, rewards }: {
+export function RaceView({ race, opponent, repository, onChanged, beginWrite, endWrite, writing, shown, onHome,
+  rewards, quote, onStart, countdownPending }: {
   race: RaceSession
   opponent: string
   repository: RaceRepository
@@ -105,6 +108,9 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
   shown: boolean
   onHome: () => void
   rewards?: RewardSummary
+  quote: ReturnType<typeof selectDailyQuote>
+  onStart: () => void
+  countdownPending: boolean
 }) {
   const [clock, setClock] = useState(() => displayClock(race))
   const [notice, setNotice] = useState('')
@@ -306,7 +312,10 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
   const progress = opponentProgress(race.plan, race.userElapsedSeconds === undefined ? elapsed : race.plan.totalSeconds)
   const blocked = pending || writing
   return <>
-    <h1>{raceLabels[race.status]}</h1>
+    {race.status === 'prepared' || race.status === 'running' ? <div className="race-daily-heading">
+      <h1>{raceLabels[race.status]}</h1>
+      <DailyQuote quote={quote} variant="race" />
+    </div> : <h1>{raceLabels[race.status]}</h1>}
     <p className="intro">{race.plan.problemSet.title} · {opponent}</p>
     {race.roundMemo && <p className="muted">회차·범위 메모 · {race.roundMemo}</p>}
     {error && <p className="error" role="alert">{error}</p>}
@@ -319,7 +328,7 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
       {race.candidateId && <p>선택한 상대와 경쟁을 시작합니다.</p>}
       <p>실행 중에는 화면을 닫아도 시간이 흐릅니다. 쉬려면 경쟁 화면에서 잠시 중단을 누르세요.</p>
       <RewardGoal summary={rewards} />
-      <button type="button" className="primary" disabled={blocked} onClick={() => void dispatch({ type: 'start' }, Date.now())}>
+      <button type="button" className="primary" disabled={blocked || countdownPending} onClick={onStart}>
         경쟁 시작
       </button>
     </section> : <section className="panel">
