@@ -1,6 +1,8 @@
+import creatureArt from './creatureArt.json'
+
 export const CREATURES = 'creatures'
 export const ECOSYSTEM_VERSION = 1
-export const CATALOG_VERSION = 2
+export const CATALOG_VERSION = 3
 
 export const HABITATS = {
   forest: { name: '숲' },
@@ -9,11 +11,11 @@ export const HABITATS = {
 } as const
 
 export const RARITIES = {
-  common: { name: '일반', cost: 20 },
-  special: { name: '특별', cost: 40 },
-  rare: { name: '희귀', cost: 80 },
-  heroic: { name: '영웅', cost: 140 },
-  legendary: { name: '전설', cost: 220 },
+  common: { name: '일반', cost: 10 },
+  special: { name: '특별', cost: 20 },
+  rare: { name: '희귀', cost: 40 },
+  heroic: { name: '영웅', cost: 70 },
+  legendary: { name: '전설', cost: 110 },
 } as const
 
 export type Habitat = keyof typeof HABITATS
@@ -21,10 +23,11 @@ export type Rarity = keyof typeof RARITIES
 type Motion = 'perch' | 'scuttle' | 'float' | 'swim' | 'walk' | 'flutter' | 'wade' | 'bottom'
 type Zone = 'canopy' | 'woodland' | 'sand' | 'tidal' | 'surface' | 'water' | 'seafloor'
 
-function species(id: string, name: string, habitat: Habitat, rarity: Rarity, motion: Motion,
+function species(id: keyof typeof creatureArt, name: string, habitat: Habitat, rarity: Rarity, motion: Motion,
   zone: Zone, description: string, scale = 1, pace = 1, range = 1) {
   return { name, habitat, rarity, cost: RARITIES[rarity].cost, motion, zone, description, scale, pace, range,
-    version: CATALOG_VERSION, asset: `art/${habitat}/${id}.svg` }
+    version: CATALOG_VERSION, asset: `art/creatures/${id}.webp`, detailAsset: `art/creatures/detail/${id}.webp`,
+    artLayout: creatureArt[id] }
 }
 
 export const SPECIES = {
@@ -52,7 +55,7 @@ export const SPECIES = {
   // shore
   gull: species('gull', '괭이갈매기', 'shore', 'common', 'perch', 'sand', '꼬리 끝에 검은 띠가 있는 갈매기예요.', 1, .91, 1),
   'herring-gull': species('herring-gull', '재갈매기', 'shore', 'special', 'perch', 'sand', '밝은 회색 등과 두툼한 부리가 눈에 띄어요.', 1.08, .88, 1.1),
-  'little-tern': species('little-tern', '쇠제비갈매기', 'shore', 'rare', 'perch', 'sand', '뾰족한 날개와 깊이 갈라진 꼬리가 있어요.', .88, 1.12, 1.15),
+  'little-tern': species('little-tern', '쇠제비갈매기', 'shore', 'rare', 'flutter', 'sand', '뾰족한 날개와 깊이 갈라진 꼬리가 있어요.', .88, 1.12, 1.15),
   oystercatcher: species('oystercatcher', '검은머리물떼새', 'shore', 'special', 'wade', 'sand', '흑백 깃과 길고 붉은 부리가 또렷해요.', .98, .96, .85),
   'kentish-plover': species('kentish-plover', '흰물떼새', 'shore', 'common', 'wade', 'sand', '밝은 목깃과 모래빛 등, 짧은 부리가 보여요.', .83, 1.1, .86),
   sandpiper: species('sandpiper', '민물도요', 'shore', 'common', 'wade', 'sand', '가느다란 부리와 촘촘한 등 무늬를 살펴보세요.', .9, 1.14, 1),
@@ -102,8 +105,27 @@ export const LEGACY_SPECIES = {
 
 export type CreatureSpeciesId = keyof typeof SPECIES
 
+// Catalog v2 prices are tied to the species ID so later changes cannot rewrite old purchases.
+const legacyCatalogPrices: Partial<Record<CreatureSpeciesId, number>> = {
+  tit: 20, bulbul: 20, longtail: 40, sparrow: 20, nuthatch: 40,
+  'varied-tit': 40, redstart: 80, oriole: 80, woodpecker: 80, 'scops-owl': 140,
+  chipmunk: 20, squirrel: 40, 'water-deer': 80, 'sika-deer': 140, 'red-fox': 140,
+  badger: 140, 'raccoon-dog': 220, 'moon-bear': 220, 'red-panda': 220, swallowtail: 220,
+  gull: 20, 'herring-gull': 40, 'little-tern': 80, oystercatcher: 40, 'kentish-plover': 20,
+  sandpiper: 20, curlew: 80, spoonbill: 140, egret: 140, heron: 80,
+  'night-heron': 80, 'crested-murrelet': 140, auk: 140, 'little-penguin': 220, 'spotted-seal': 220,
+  crab: 20, 'fiddler-crab': 40, 'sand-bubbler': 40, 'bell-crab': 220, hermit: 220,
+  clownfish: 20, surgeonfish: 40, 'yellow-tang': 20, bannerfish: 40, lionfish: 80,
+  mandarinfish: 80, seahorse: 80, jellyfish: 20, 'nomura-jelly': 40, turtle: 40,
+  hawksbill: 140, dolphin: 140, beluga: 140, humpback: 220, 'whale-shark': 220,
+  manta: 220, 'eagle-ray': 220, cuttlefish: 80, octopus: 140, 'blue-starfish': 20,
+}
+
+export type CreatureCatalogVersion = 2 | typeof CATALOG_VERSION
+
 export function purchasePrice(id: CreatureSpeciesId, catalogVersion: unknown) {
   if (catalogVersion === CATALOG_VERSION) return SPECIES[id].cost
+  if (catalogVersion === 2) return legacyCatalogPrices[id]
   if (catalogVersion === undefined && Object.hasOwn(LEGACY_SPECIES, id)) {
     return LEGACY_SPECIES[id as keyof typeof LEGACY_SPECIES].cost
   }

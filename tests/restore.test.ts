@@ -262,7 +262,7 @@ test('restores ecosystem records with their purchase once, keeps local placement
   expect(exported.scope.creatureCount).toBe(1)
   expect(exported.data.creatures).toEqual([bought])
   expect(exported.data.rewards).toContainEqual({
-    kind: 'creature', creatureId: bought.id, id: bought.id, speciesId: 'tit', points: 20, at: bought.purchasedAt, catalogVersion: 2,
+    kind: 'creature', creatureId: bought.id, id: bought.id, speciesId: 'tit', points: 10, at: bought.purchasedAt, catalogVersion: 3,
   })
 
   const target = await testRepository()
@@ -280,7 +280,7 @@ test('restores ecosystem records with their purchase once, keeps local placement
   const old = validateBackup(legacy)
   await target.restore(await target.preview(old), keep)
   expect(await target.listCreatures()).toEqual([moved])
-  expect((await target.rewards()).balance).toBe(0)
+  expect((await target.rewards()).balance).toBe(10)
 
   expect(() => validateBackup({ ...exported, data: { ...exported.data, creatures: [] } })).toThrow('data.creatures')
   expect(() => validateBackup({ ...legacy, data: { ...legacy.data, rewards: exported.data.rewards },
@@ -294,15 +294,15 @@ test('restores ecosystem records with their purchase once, keeps local placement
   expect(conflicting.rewardConflict).toBe(true)
   await expect(target.restore(conflicting, keep)).rejects.toThrow()
   expect(await target.listCreatures()).toEqual([moved])
-  expect((await target.rewards()).balance).toBe(0)
+  expect((await target.rewards()).balance).toBe(10)
 })
 
-test('keeps v6 prices and stable names, plus new prices and placement, over repeated restores', async () => {
+test('keeps original and previous catalog prices, plus new price and placement, over repeated restores', async () => {
   const source = createRepository(new IDBFactory(), () => 1_900_000_000_000)
   const record = await source.add(sample, 90)
   const [candidate] = await source.generateCandidates(record.id, 90)
   const now = 1_900_000_000_000
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 12; i++) {
     const start = now + i * 200
     const ready = await source.prepareRace(candidate.id, record.id, 90)
     const running = await source.updateRace(ready.id, ready.revision, { type: 'start' }, start)
@@ -311,6 +311,7 @@ test('keeps v6 prices and stable names, plus new prices and placement, over repe
   }
 
   const old = await source.backup()
+  const previous = structuredClone(old)
   old.backupFormatVersion = old.databaseSchemaVersion = 6
   old.data = legacyRaceData(old.data)
   const preexisting = { id: 'creature:old-gull', purchaseId: 'old-gull', speciesId: 'gull' as const, placed: true,
@@ -323,11 +324,33 @@ test('keeps v6 prices and stable names, plus new prices and placement, over repe
 
   for (let i = 0; i < 2; i++) await source.restore(await source.preview(backup), keep)
   expect(await source.listCreatures()).toEqual([preexisting])
+  expect((await source.rewards()).balance).toBe(30)
+
+  previous.appVersion = '0.16.1'
+  const previousPurchase = { ...preexisting, id: 'creature:previous-gull', purchaseId: 'previous-gull',
+    position: { x: .3, y: .65 } }
+  previous.data.creatures = [preexisting, previousPurchase]
+  previous.data.rewards!.push(old.data.rewards!.at(-1)!, {
+    id: previousPurchase.id, creatureId: previousPurchase.id, speciesId: 'gull', kind: 'creature', points: 20,
+    at: now, catalogVersion: 2,
+  })
+  previous.scope.creatureCount = 2
+  previous.scope.rewardRecordCount! += 2
+  const previousBackup = validateBackup(previous)
+  for (let i = 0; i < 2; i++) await source.restore(await source.preview(previousBackup), keep)
+  expect(await source.listCreatures()).toEqual(expect.arrayContaining([preexisting, previousPurchase]))
   expect((await source.rewards()).balance).toBe(10)
   await expect(source.purchaseCreature('gull', 'old-gull')).resolves.toEqual(preexisting)
-  await expect(source.purchaseCreature('gull', 'new')).rejects.toThrow('부족')
+  await expect(source.purchaseCreature('gull', 'previous-gull')).resolves.toEqual(previousPurchase)
+  const bought = await source.purchaseCreature('gull', 'new')
+  expect((await source.rewards()).balance).toBe(0)
 
   const exported = await source.backup()
+  expect(exported.data.rewards!.filter(record => record.kind === 'creature')).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: preexisting.id, points: 30 }),
+    expect.objectContaining({ id: previousPurchase.id, points: 20, catalogVersion: 2 }),
+    expect.objectContaining({ id: bought.id, points: 10, catalogVersion: 3 }),
+  ]))
   const corrupt = structuredClone(exported)
   const corruptCreature = corrupt.data.creatures![0]
   Object.assign(corruptCreature, { speciesId: 'unknown-species' })
@@ -335,6 +358,7 @@ test('keeps v6 prices and stable names, plus new prices and placement, over repe
   const target = await testRepository()
   const validated = validateBackup(exported)
   await target.restore(await target.preview(validated), keep)
-  expect(await target.listCreatures()).toEqual([preexisting])
-  expect((await target.rewards()).balance).toBe(10)
+  expect(await target.listCreatures()).toHaveLength(3)
+  expect(await target.listCreatures()).toEqual(expect.arrayContaining([preexisting, previousPurchase, bought]))
+  expect((await target.rewards()).balance).toBe(0)
 })

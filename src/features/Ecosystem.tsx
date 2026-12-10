@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
 import { HABITATS, SPECIES, type Creature, type CreaturePosition, type CreatureSpeciesId, type Habitat } from '../domain/ecosystem'
-import { EcosystemCatalog, SpeciesDetail, SpeciesGrade, creatureAsset, habitatOrder, speciesOrder } from './EcosystemCatalog'
+import { CreatureImage, EcosystemCatalog, SpeciesDetail, SpeciesGrade, habitatOrder, speciesOrder } from './EcosystemCatalog'
 import { storageMessage } from '../storage/repository'
 import './ecosystem.css'
 
@@ -39,7 +39,7 @@ function placementZone(species: Species): Zone {
   }
   if (species.habitat === 'shore') {
     if (species.zone === 'surface') return { left: .66, top: .47, width: .17, height: .14 }
-    if (species.motion === 'perch') return { left: .28, top: .10, width: .54, height: .20 }
+    if (species.motion === 'flutter') return { left: .28, top: .10, width: .54, height: .20 }
     return species.zone === 'tidal' ? { left: .31, top: .57, width: .14, height: .32, slope: .35 } :
       { left: .11, top: .57, width: .17, height: .32, slope: .35 }
   }
@@ -63,17 +63,23 @@ function readPointer(event: MouseEvent<HTMLButtonElement>, species: Species): Cr
   return { x: clamp(x), y }
 }
 
-function motionStyle(creature: Creature, species: Species, index: number): CSSProperties {
-  const position = creature.position
-  const variation = creature.id.charCodeAt(creature.id.length - 1) % 13
-  const depth = .86 + .18 * position.y
-  const shore = species.zone === 'sand' || species.zone === 'tidal'
-  return { ...positionStyle(position, species), '--eco-delay': `${-.47 * (variation + index)}s`,
-    '--eco-speed': `${(12 + variation * .24) * species.pace}s`,
-    '--eco-distance': `${(shore ? 9 : 18) * Math.min(1.35, species.range)}px`,
-    '--eco-size': `${Math.min(86, Math.max(20, 46 * species.scale * depth))}px`,
-    '--eco-facing': variation % 2 ? 1 : -1,
+function spriteStyle(position: CreaturePosition, species: Species) {
+  const { width, height, originX, originY } = species.artLayout
+  const size = Math.min(88, Math.max(32, 62 * species.scale * (.86 + .18 * position.y)))
+  const ratio = size / Math.max(width, height)
+  return { ...positionStyle(position, species), '--eco-art-width': `${width * ratio}px`, '--eco-art-height': `${height * ratio}px`,
+    '--eco-origin-x': `${originX * 100}%`, '--eco-origin-y': `${originY * 100}%`,
+    '--eco-offset-x': `${originX * -100}%`, '--eco-offset-y': `${originY * -100}%`,
     '--eco-depth': 2 + Math.round(position.y * 3),
+  }
+}
+
+function motionStyle(creature: Creature, species: Species, index: number): CSSProperties {
+  const variation = creature.id.charCodeAt(creature.id.length - 1) % 13
+  const shore = species.zone === 'sand' || species.zone === 'tidal'
+  return { ...spriteStyle(creature.position, species), '--eco-delay': `${-.47 * (variation + index)}s`,
+    '--eco-speed': `${(12 + variation * .24) * species.pace}s`,
+    '--eco-distance': `${(shore ? 8 : 16) * Math.min(1.35, species.range)}px`,
   } as CSSProperties
 }
 
@@ -144,22 +150,23 @@ function Landscape({ data, resting, placement, inspected, onInspect, onMove, hab
         {sceneCreatures(data, id, inspected).filter(creature => creature.id !== placement?.creature.id).map((creature, index) => {
           const species = SPECIES[creature.speciesId]
           const style = motionStyle(creature, species, index)
-          const highlight = species.rarity === 'heroic' || species.rarity === 'legendary'
-          const sprite = <img src={creatureAsset(creature.speciesId)} alt="" draggable={false} />
+          const grounded = species.zone === 'woodland' ||
+            ((species.zone === 'sand' || species.zone === 'tidal') && species.motion !== 'flutter')
+          const sprite = <span className="eco-sprite" data-grounded={grounded}><CreatureImage id={creature.speciesId} /></span>
           return resting
-            ? <div key={creature.id} className="eco-creature eco-creature-art" data-motion={species.motion} data-highlight={highlight} data-depth={species.zone} style={style} aria-hidden="true">{sprite}</div>
-            : <button type="button" key={creature.id} className="eco-creature" data-motion={species.motion} data-highlight={highlight} data-depth={species.zone}
+            ? <div key={creature.id} className="eco-creature eco-creature-art" data-motion={species.motion} style={style} aria-hidden="true">{sprite}</div>
+            : <button type="button" key={creature.id} className="eco-creature" data-motion={species.motion}
               style={style} aria-label={species.name} onClick={() => onInspect(creature.id)}>{sprite}</button>
         })}
-        <div className={`eco-front-layer eco-front-${id}`} aria-hidden="true" />
         {placement && placing === id && <>
           <button type="button" className="eco-position-plot" aria-label="배치할 위치 선택"
             onClick={event => onMove(readPointer(event, SPECIES[placement.creature.speciesId]))} />
-          <div className="eco-placement-pin" style={positionStyle(placement.position, SPECIES[placement.creature.speciesId])} aria-hidden="true">
-            <img src={creatureAsset(placement.creature.speciesId)} alt="" draggable={false} />
+          <div className="eco-placement-pin" style={spriteStyle(placement.position, SPECIES[placement.creature.speciesId])} aria-hidden="true">
+            <span className="eco-sprite"><CreatureImage id={placement.creature.speciesId} /></span>
           </div>
         </>}
       </div>)}
+      <img src={landscapeAsset} className="eco-landscape eco-foreground" alt="" draggable={false} />
     </div>
   </div>
 }
@@ -333,7 +340,7 @@ export function Ecosystem({ data, balance, writing, error, onBuy, onPlace, onHom
         {speciesOrder.flatMap(speciesId => organisms.filter(item => item.speciesId === speciesId).map((item, index) => {
           const species = SPECIES[speciesId]
           return <li key={item.id} className="panel" aria-label={`${species.name} ${index + 1}`}>
-            <img src={creatureAsset(item.speciesId)} alt="" />
+            <CreatureImage id={item.speciesId} lazy />
             <div><h3>{species.name}</h3><p className="muted">{HABITATS[species.habitat].name} · {
               !item.placed ? '보관 중' : displayed.has(item.id) ? '배치됨' : '배치됨 · 풍경 표시 한도'
             }</p></div>

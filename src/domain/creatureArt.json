@@ -1,0 +1,362 @@
+{
+  "tit": {
+    "width": 450,
+    "height": 371,
+    "originX": 0.415,
+    "originY": 0.942
+  },
+  "bulbul": {
+    "width": 450,
+    "height": 436,
+    "originX": 0.452,
+    "originY": 0.9
+  },
+  "longtail": {
+    "width": 483,
+    "height": 317,
+    "originX": 0.33,
+    "originY": 0.94
+  },
+  "sparrow": {
+    "width": 442,
+    "height": 379,
+    "originX": 0.399,
+    "originY": 0.938
+  },
+  "nuthatch": {
+    "width": 467,
+    "height": 332,
+    "originX": 0.473,
+    "originY": 0.932
+  },
+  "varied-tit": {
+    "width": 439,
+    "height": 374,
+    "originX": 0.412,
+    "originY": 0.943
+  },
+  "redstart": {
+    "width": 433,
+    "height": 417,
+    "originX": 0.417,
+    "originY": 0.9
+  },
+  "oriole": {
+    "width": 464,
+    "height": 413,
+    "originX": 0.463,
+    "originY": 0.9
+  },
+  "woodpecker": {
+    "width": 375,
+    "height": 421,
+    "originX": 0.474,
+    "originY": 0.83
+  },
+  "scops-owl": {
+    "width": 292,
+    "height": 448,
+    "originX": 0.487,
+    "originY": 0.89
+  },
+  "chipmunk": {
+    "width": 405,
+    "height": 341,
+    "originX": 0.454,
+    "originY": 0.931
+  },
+  "squirrel": {
+    "width": 380,
+    "height": 426,
+    "originX": 0.501,
+    "originY": 0.95
+  },
+  "water-deer": {
+    "width": 381,
+    "height": 478,
+    "originX": 0.5,
+    "originY": 0.955
+  },
+  "sika-deer": {
+    "width": 395,
+    "height": 518,
+    "originX": 0.507,
+    "originY": 0.955
+  },
+  "red-fox": {
+    "width": 406,
+    "height": 448,
+    "originX": 0.478,
+    "originY": 0.954
+  },
+  "badger": {
+    "width": 393,
+    "height": 363,
+    "originX": 0.518,
+    "originY": 0.949
+  },
+  "raccoon-dog": {
+    "width": 629,
+    "height": 528,
+    "originX": 0.497,
+    "originY": 0.946
+  },
+  "moon-bear": {
+    "width": 592,
+    "height": 597,
+    "originX": 0.475,
+    "originY": 0.954
+  },
+  "red-panda": {
+    "width": 647,
+    "height": 520,
+    "originX": 0.51,
+    "originY": 0.939
+  },
+  "swallowtail": {
+    "width": 659,
+    "height": 493,
+    "originX": 0.5,
+    "originY": 0.424
+  },
+  "gull": {
+    "width": 404,
+    "height": 371,
+    "originX": 0.573,
+    "originY": 0.947
+  },
+  "herring-gull": {
+    "width": 404,
+    "height": 368,
+    "originX": 0.572,
+    "originY": 0.95
+  },
+  "little-tern": {
+    "width": 385,
+    "height": 375,
+    "originX": 0.542,
+    "originY": 0.517
+  },
+  "oystercatcher": {
+    "width": 404,
+    "height": 358,
+    "originX": 0.514,
+    "originY": 0.948
+  },
+  "kentish-plover": {
+    "width": 394,
+    "height": 338,
+    "originX": 0.557,
+    "originY": 0.942
+  },
+  "sandpiper": {
+    "width": 411,
+    "height": 346,
+    "originX": 0.52,
+    "originY": 0.947
+  },
+  "curlew": {
+    "width": 423,
+    "height": 440,
+    "originX": 0.455,
+    "originY": 0.953
+  },
+  "spoonbill": {
+    "width": 406,
+    "height": 482,
+    "originX": 0.479,
+    "originY": 0.955
+  },
+  "egret": {
+    "width": 366,
+    "height": 467,
+    "originX": 0.532,
+    "originY": 0.952
+  },
+  "heron": {
+    "width": 357,
+    "height": 463,
+    "originX": 0.577,
+    "originY": 0.951
+  },
+  "night-heron": {
+    "width": 373,
+    "height": 346,
+    "originX": 0.567,
+    "originY": 0.947
+  },
+  "crested-murrelet": {
+    "width": 379,
+    "height": 280,
+    "originX": 0.467,
+    "originY": 0.638
+  },
+  "auk": {
+    "width": 323,
+    "height": 453,
+    "originX": 0.53,
+    "originY": 0.511
+  },
+  "little-penguin": {
+    "width": 298,
+    "height": 396,
+    "originX": 0.528,
+    "originY": 0.951
+  },
+  "spotted-seal": {
+    "width": 494,
+    "height": 264,
+    "originX": 0.429,
+    "originY": 0.522
+  },
+  "crab": {
+    "width": 394,
+    "height": 267,
+    "originX": 0.504,
+    "originY": 0.931
+  },
+  "fiddler-crab": {
+    "width": 639,
+    "height": 467,
+    "originX": 0.541,
+    "originY": 0.939
+  },
+  "sand-bubbler": {
+    "width": 609,
+    "height": 387,
+    "originX": 0.494,
+    "originY": 0.929
+  },
+  "bell-crab": {
+    "width": 639,
+    "height": 466,
+    "originX": 0.51,
+    "originY": 0.939
+  },
+  "hermit": {
+    "width": 665,
+    "height": 511,
+    "originX": 0.458,
+    "originY": 0.944
+  },
+  "clownfish": {
+    "width": 399,
+    "height": 268,
+    "originX": 0.489,
+    "originY": 0.502
+  },
+  "surgeonfish": {
+    "width": 680,
+    "height": 351,
+    "originX": 0.463,
+    "originY": 0.49
+  },
+  "yellow-tang": {
+    "width": 398,
+    "height": 324,
+    "originX": 0.518,
+    "originY": 0.511
+  },
+  "bannerfish": {
+    "width": 398,
+    "height": 389,
+    "originX": 0.454,
+    "originY": 0.568
+  },
+  "lionfish": {
+    "width": 411,
+    "height": 410,
+    "originX": 0.5,
+    "originY": 0.536
+  },
+  "mandarinfish": {
+    "width": 406,
+    "height": 306,
+    "originX": 0.498,
+    "originY": 0.536
+  },
+  "seahorse": {
+    "width": 284,
+    "height": 467,
+    "originX": 0.546,
+    "originY": 0.455
+  },
+  "jellyfish": {
+    "width": 404,
+    "height": 330,
+    "originX": 0.489,
+    "originY": 0.448
+  },
+  "nomura-jelly": {
+    "width": 404,
+    "height": 425,
+    "originX": 0.493,
+    "originY": 0.448
+  },
+  "turtle": {
+    "width": 415,
+    "height": 314,
+    "originX": 0.472,
+    "originY": 0.418
+  },
+  "hawksbill": {
+    "width": 405,
+    "height": 293,
+    "originX": 0.498,
+    "originY": 0.394
+  },
+  "dolphin": {
+    "width": 418,
+    "height": 341,
+    "originX": 0.5,
+    "originY": 0.437
+  },
+  "beluga": {
+    "width": 404,
+    "height": 329,
+    "originX": 0.484,
+    "originY": 0.417
+  },
+  "humpback": {
+    "width": 421,
+    "height": 303,
+    "originX": 0.456,
+    "originY": 0.458
+  },
+  "whale-shark": {
+    "width": 415,
+    "height": 263,
+    "originX": 0.496,
+    "originY": 0.533
+  },
+  "manta": {
+    "width": 407,
+    "height": 353,
+    "originX": 0.588,
+    "originY": 0.529
+  },
+  "eagle-ray": {
+    "width": 642,
+    "height": 619,
+    "originX": 0.426,
+    "originY": 0.432
+  },
+  "cuttlefish": {
+    "width": 651,
+    "height": 411,
+    "originX": 0.48,
+    "originY": 0.393
+  },
+  "octopus": {
+    "width": 649,
+    "height": 525,
+    "originX": 0.51,
+    "originY": 0.85
+  },
+  "blue-starfish": {
+    "width": 649,
+    "height": 593,
+    "originX": 0.483,
+    "originY": 0.531
+  }
+}

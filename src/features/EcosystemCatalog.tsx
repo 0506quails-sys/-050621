@@ -4,8 +4,21 @@ import { HABITATS, RARITIES, SPECIES, type CreatureSpeciesId, type Habitat, type
 export const habitatOrder: Habitat[] = ['forest', 'shore', 'sea']
 export const speciesOrder = Object.keys(SPECIES) as CreatureSpeciesId[]
 
-export function creatureAsset(id: CreatureSpeciesId) {
-  return `${import.meta.env.BASE_URL}${SPECIES[id].asset}`
+export function CreatureImage({ id, detail = false, lazy = false, alt = '' }: {
+  id: CreatureSpeciesId
+  detail?: boolean
+  lazy?: boolean
+  alt?: string
+}) {
+  const species = SPECIES[id]
+  const fallback = 'art/creature-unavailable.svg'
+  const [failedAsset, setFailedAsset] = useState<string[]>([])
+  const sources = detail ? [species.detailAsset, species.asset] : [species.asset]
+  const asset = sources.find(path => !failedAsset.includes(path)) ?? fallback
+  const text = alt && asset === fallback ? `${species.name} 그림을 불러오지 못했어요` : alt
+  return <img src={`${import.meta.env.BASE_URL}${asset}`} alt={text} draggable={false} decoding="async"
+    loading={lazy ? 'lazy' : undefined} width={species.artLayout.width} height={species.artLayout.height}
+    onError={asset === fallback ? undefined : () => setFailedAsset(previous => [...previous, asset])} />
 }
 
 const gradeLabel = '등급은 게임에서 사용하는 수집 등급이에요. 실제 생물의 보전 등급과는 별개예요.'
@@ -76,7 +89,7 @@ export function EcosystemCatalog({ book, owned, balance, locked, onBuy, onView }
         const species = SPECIES[id]
         const count = owned.get(id) ?? 0
         return <li className="eco-shop-card" key={id} data-species={id}>
-          <div className={`eco-card-portrait ${species.habitat}`}><img src={creatureAsset(id)} alt="" loading="lazy" /></div>
+          <div className={`eco-card-portrait ${species.habitat}`}><CreatureImage id={id} lazy /></div>
           <h3>{species.name}</h3>
           <p><SpeciesGrade rarity={species.rarity} /> <span>{HABITATS[species.habitat].name}</span></p>
           <p>{book ? (count ? `수집 완료 · 보유 ${count}마리` : '미수집') : `보유 ${count}마리`}</p>
@@ -109,12 +122,12 @@ export function SpeciesDetail({ id, onClose }: { id: CreatureSpeciesId; onClose:
       <h2>{species.name}</h2>
       <button type="button" onClick={() => dialog.current?.close()}>상세 닫기</button>
     </div>
-    <div className={`eco-detail-art eco-card-portrait ${species.habitat}`} data-motion={species.motion}
-      data-highlight={species.rarity === 'heroic' || species.rarity === 'legendary'} data-animate={visible}
-      style={{ '--eco-distance': '24px', '--eco-speed': `${9 * species.pace}s` } as CSSProperties}>
-      <img src={creatureAsset(id)} alt={`${species.name} 일러스트`} />
+    <div className={`eco-detail-art eco-card-portrait ${species.habitat}`} data-motion={species.motion} data-animate={visible}
+      style={{ '--eco-distance': '19px', '--eco-speed': `${10 * species.pace}s` } as CSSProperties}>
+      <CreatureImage id={id} detail alt={`${species.name} 일러스트`} />
     </div>
     <p><SpeciesGrade rarity={species.rarity} /> · {HABITATS[species.habitat].name}</p>
+    <p>구매 가격 <strong>{species.cost}P</strong></p>
     <p>{species.description}</p>
     <p className="muted">{gradeLabel}</p>
   </dialog>

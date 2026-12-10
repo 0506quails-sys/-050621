@@ -7,7 +7,7 @@ const shell = new URL('index.html', scope).href
 
 function isAsset(request) {
   return ['script', 'style', 'image', 'font', 'manifest'].includes(request.destination)
-    || /\.(?:m?js|css|png|svg|webmanifest|woff2?)$/i.test(new URL(request.url).pathname)
+    || /\.(?:m?js|css|png|webp|svg|webmanifest|woff2?)$/i.test(new URL(request.url).pathname)
 }
 
 self.addEventListener('install', event => {

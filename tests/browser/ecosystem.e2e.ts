@@ -25,7 +25,7 @@ function purchase(page: Page, species = bird) {
   return page.getByRole('listitem').filter({ has: heading(page, species) }).getByRole('button', { name: '구매하기', exact: true })
 }
 
-async function seedFourWins(page: Page) {
+async function seedTwoWins(page: Page) {
   await button(page, '분석 JSON 등록').tap()
   await page.getByLabel('JSON 붙여넣기').fill(sample)
   await button(page, '입력 검증').tap()
@@ -33,7 +33,7 @@ async function seedFourWins(page: Page) {
   await page.getByRole('textbox', { name: '초', exact: true }).fill('30')
   await button(page, '문제 세트 저장').tap()
 
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 2; i++) {
     if (i) await button(page, problemTitle).tap()
     await button(page, '경쟁자 시뮬레이션 확인').tap()
     if (i === 0) await button(page, '시뮬레이션 생성').tap()
@@ -136,6 +136,25 @@ test('ecosystem habitat displays on mobile and rest mode hides purchase and poin
   }
 })
 
+test('recovers a missing detail image with its display image and a missing display image with fallback art', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ serviceWorkers: 'block', hasTouch: true })
+  try {
+    const page = await context.newPage()
+    await page.route('**/art/creatures/detail/tit.webp', route => route.abort())
+    await page.route('**/art/creatures/bulbul.webp', route => route.abort())
+    await page.goto(new URL(appPath, baseURL).href)
+    await openEcosystem(page)
+    await openShop(page)
+    const card = (name: string) => page.getByRole('listitem').filter({ has: heading(page, name) })
+    await expect(card('직박구리').locator('img')).toHaveAttribute('src', /\/art\/creature-unavailable\.svg$/)
+    await card(bird).getByRole('button', { name: '자세히 보기', exact: true }).tap()
+    const display = page.getByRole('dialog', { name: '생물 상세', exact: true }).locator('img')
+    await expect(display).toHaveAttribute('src', /\/art\/creatures\/tit\.webp$/)
+    expect(await display.evaluate(async (image: HTMLImageElement) => { await image.decode(); return image.naturalWidth }))
+      .toBeGreaterThan(0)
+  } finally { await context.close() }
+})
+
 test('two tabs spend one shared reward once and habitat placement survives offline reload and backup restore', async ({
   page, context, browser,
 }) => {
@@ -144,7 +163,7 @@ test('two tabs spend one shared reward once and habitat placement survives offli
   await page.clock.pauseAt(new Date('2030-01-01T00:01:00Z'))
   await page.goto(appPath)
   await expect(visibleText(page, '오프라인 사용 준비됨')).toBeVisible()
-  await seedFourWins(page)
+  await seedTwoWins(page)
   const home = page.url()
   const unspent = await exportBackup(page)
   await openEcosystem(page)
@@ -156,7 +175,9 @@ test('two tabs spend one shared reward once and habitat placement survives offli
   await Promise.all([page, other].map(async tab => {
     await expect(purchase(tab)).toBeEnabled()
     await purchase(tab).tap()
-    await heading(tab, '구매 확인').waitFor()
+    const review = tab.getByRole('region', { name: '구매 확인', exact: true })
+    await expect(review).toContainText('10P 사용')
+    await expect(review).toContainText('구매 후 0P')
   }))
   await context.setOffline(true)
   await Promise.all([page, other].map(tab => button(tab, '구매 확정').evaluate((element: HTMLButtonElement) => {
@@ -176,6 +197,7 @@ test('two tabs spend one shared reward once and habitat placement survives offli
   await expect(purchase(page)).toBeDisabled()
   await page.reload()
   await expect.poll(() => button(page, bird).locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+  await expect(button(page, bird).locator('img')).toHaveAttribute('src', /\/art\/creatures\/tit\.webp$/)
   await button(page, bird).tap()
   await expect(heading(page, bird)).toBeVisible()
   const position = () => button(page, bird).getAttribute('style')
@@ -206,7 +228,7 @@ test('two tabs spend one shared reward once and habitat placement survives offli
   const creature = spent.data.creatures![0]
   expect(creature).toMatchObject({ placed: true, position: { x: expect.any(Number), y: expect.any(Number) } })
   expect(spent.data.rewards?.filter(record => record.kind === 'creature')).toEqual([
-    expect.objectContaining({ creatureId: creature.id, points: 20, catalogVersion: 2 }),
+    expect.objectContaining({ creatureId: creature.id, points: 10, catalogVersion: 3 }),
   ])
   await button(page, '백업·복원').tap()
   await restoreBackup(page, unspent.raw)
@@ -250,19 +272,19 @@ test('two tabs spend one shared reward once and habitat placement survives offli
     await button(restored, '학습').tap()
     const merged = await exportBackup(restored)
     const creatureDebits = merged.data.rewards!.filter(record => record.kind === 'creature')
-    expect(creatureDebits.filter(record => record.points === 10)).toHaveLength(8)
-    expect(creatureDebits.filter(record => record.points === 20)).toHaveLength(1)
+    expect(creatureDebits.filter(record => record.points === 10 && record.catalogVersion === undefined)).toHaveLength(8)
+    expect(creatureDebits.filter(record => record.points === 10 && record.catalogVersion === 3)).toHaveLength(1)
   } finally {
     await fresh.close()
   }
 })
 
 const grades = [
-  { label: '일반', price: 20 },
-  { label: '특별', price: 40 },
-  { label: '희귀', price: 80 },
-  { label: '영웅', price: 140 },
-  { label: '전설', price: 220 },
+  { label: '일반', price: 10 },
+  { label: '특별', price: 20 },
+  { label: '희귀', price: 40 },
+  { label: '영웅', price: 70 },
+  { label: '전설', price: 110 },
 ]
 const habitats = ['숲', '해안', '바다']
 
@@ -308,11 +330,15 @@ test('searches, filters and sorts the catalog, and previews motion for each grad
       const representative = cards.first()
       await expect(representative.getByText(`${entry.price}P`, { exact: true })).toBeVisible()
       const name = await representative.getByRole('heading').innerText()
+      const source = await representative.locator('img').getAttribute('src')
+      expect(source).toMatch(/\/art\/creatures\/[a-z-]+\.webp$/)
       await representative.getByRole('button', { name: '자세히 보기', exact: true }).tap()
 
       const detail = page.getByRole('dialog', { name: '생물 상세', exact: true })
       const motion = detail.locator('.eco-detail-art img')
       await expect(detail.getByRole('heading', { name, exact: true })).toBeVisible()
+      await expect(motion).toHaveAttribute('src', source!.replace('/art/creatures/', '/art/creatures/detail/'))
+      await expect(detail.getByText(`${entry.price}P`, { exact: true })).toBeVisible()
       await expect.poll(() => motion.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
       await expect.poll(() => motion.evaluate(image => getComputedStyle(image).animationName)).not.toBe('none')
       await expect(detail.getByRole('button', { name: '구매하기', exact: true })).toHaveCount(0)
