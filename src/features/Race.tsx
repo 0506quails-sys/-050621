@@ -10,8 +10,7 @@ import { DIFFICULTIES, type Difficulty } from '../domain/settings'
 import { RaceChangedError, type RaceRepository } from '../storage/races'
 import { storageMessage } from '../storage/repository'
 
-import { WIN_POINTS, type RewardSummary } from '../domain/rewards'
-import { RewardGoal } from './Rewards'
+import { WIN_POINTS } from '../domain/rewards'
 type CountFields = Record<Difficulty, string>
 
 function countFields(race: RaceSession): CountFields {
@@ -97,7 +96,7 @@ export function RaceRecord({ race, opponent, onHome }: { race: RaceSession; oppo
 }
 
 export function RaceView({ race, opponent, repository, onChanged, beginWrite, endWrite, writing, shown, onHome,
-  rewards, quote, onStart, countdownPending }: {
+  quote, onStart, countdownPending }: {
   race: RaceSession
   opponent: string
   repository: RaceRepository
@@ -107,7 +106,6 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
   writing: boolean
   shown: boolean
   onHome: () => void
-  rewards?: RewardSummary
   quote: ReturnType<typeof selectDailyQuote>
   onStart: () => void
   countdownPending: boolean
@@ -327,7 +325,6 @@ export function RaceView({ race, opponent, repository, onChanged, beginWrite, en
         race.plan.timeSelection?.source === 'manual' ? '직접 입력 시간' : '시간 출처 미상'}</p>
       {race.candidateId && <p>선택한 상대와 경쟁을 시작합니다.</p>}
       <p>실행 중에는 화면을 닫아도 시간이 흐릅니다. 쉬려면 경쟁 화면에서 잠시 중단을 누르세요.</p>
-      <RewardGoal summary={rewards} />
       <button type="button" className="primary" disabled={blocked || countdownPending} onClick={onStart}>
         경쟁 시작
       </button>

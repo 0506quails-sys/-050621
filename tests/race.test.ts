@@ -227,7 +227,7 @@ test('pause and resume keep one active session, roll back failed writes, and ser
     timing: { version: 1, activeMilliseconds: 30_000, runStartedAt: now } })
   expect(resumed.timing?.pausedAt).toBeUndefined()
   expect(await repo.updateRace(ready.id, resumed.revision, { type: 'resume' })).toEqual(resumed)
-  expect(await repo.rewards()).toMatchObject({ balance: 0, ledgerSize: 0 })
+  expect((await repo.backup()).data.rewards).toEqual([])
 
   now += 20_000
   const finishes = await Promise.allSettled([

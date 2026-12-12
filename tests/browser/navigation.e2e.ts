@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
+import type { BackupEnvelope } from '../../src/domain/backup'
 
 const sample = await readFile(new URL('../../examples/algebra.json', import.meta.url), 'utf8')
 const backup = new URL('../fixtures/stage1-algebra-backup.json', import.meta.url)
@@ -82,8 +83,6 @@ test('candidate choices survive navigation and expected time is kept without cha
   await page.getByRole('button', { name: '시뮬레이션 생성' }).tap()
   await expect(page.getByText(/이전 입력 기준/)).toHaveCount(0)
   await expect(table.getByRole('radio')).toHaveCount(3)
-  const replaced = await table.getByRole('rowheader').allTextContents()
-  expect(replaced.some(name => initial.includes(name))).toBe(false)
   await expect(page.getByRole('textbox', { name: '분', exact: true })).toHaveValue('9')
   await expect(page.getByRole('textbox', { name: '초', exact: true })).toHaveValue('12')
   await backButton(page).tap()
@@ -91,9 +90,10 @@ test('candidate choices survive navigation and expected time is kept without cha
   await expect(registerButton(page)).toBeVisible()
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: '백업 내보내기' }).tap()
-  const data = JSON.parse(await readFile(await (await download).path(), 'utf8'))
+  const data = JSON.parse(await readFile(await (await download).path(), 'utf8')) as BackupEnvelope
   expect(Object.keys(data.data).sort()).toEqual(['appSettings', 'creatures', 'goalChecks', 'goalScheduleChanges', 'goals', 'opponentCandidates', 'problemSets', 'raceSessions', 'rewards'])
   expect(data.data.problemSets[0].defaultExpectedSeconds).toBe(492)
+  expect(data.data.opponentCandidates?.map(candidate => candidate.plan.expectedSeconds)).toEqual([552, 552, 552])
 })
 
 test('browser Back during a pending registration cannot create duplicate writes', async ({ page }) => {
@@ -126,7 +126,7 @@ test('browser Back during a pending registration cannot create duplicate writes'
   await expect(page.getByRole('button', { name: '대수 연습 1' })).toHaveCount(1)
 })
 
-test('candidate and personalization tables stay readable in touch layouts and keep names after reload', async ({ page }) => {
+test('candidate and personalization tables stay readable and show bird names without numbers after repeated generation', async ({ page }) => {
   await page.goto('/study-pace/')
   await fillRegistration(page)
   await page.getByRole('button', { name: '문제 세트 저장' }).tap()
@@ -137,16 +137,19 @@ test('candidate and personalization tables stay readable in touch layouts and ke
   const table = page.getByRole('table', { name: '상대 후보' })
   await expect(table.getByRole('columnheader')).toHaveText(['선택', '이름', '컨디션'])
   const names = table.getByRole('rowheader')
-  await expect(names).toHaveCount(3)
-  const original = (await names.allTextContents()).sort()
-  expect(new Set(original).size).toBe(3)
+  const generate = page.getByRole('button', { name: '시뮬레이션 생성' })
+  for (let round = 0; round < 4; round++) {
+    if (round > 0) await generate.tap()
+    await expect(table.getByRole('radio', { checked: true })).toHaveCount(0)
+    await expect(names).toHaveCount(3)
+    for (const name of await names.allTextContents()) expect(name).toMatch(/^[가-힣]+$/)
+    await table.getByRole('radio').first().check()
+  }
+  const original = await names.allTextContents()
   for (const row of await table.locator('tbody tr').all()) {
     const values = await row.getByRole('cell').allTextContents()
-    expect(values).toEqual(['선택', expect.stringMatching(/^컨디션(매우 좋음|좋음|보통|나쁨|매우 나쁨)$/)])
+    expect(values).toEqual([expect.stringMatching(/^선택(?:됨)?$/), expect.stringMatching(/^컨디션(매우 좋음|좋음|보통|나쁨|매우 나쁨)$/)])
   }
-  const selection = table.getByRole('radio').first()
-  await selection.check()
-  const chosen = await selection.getAttribute('aria-label')
   await expect(page.getByText(/시드|알고리즘 v/)).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(820)
   await page.setViewportSize({ width: 390, height: 844 })
@@ -155,6 +158,6 @@ test('candidate and personalization tables stay readable in touch layouts and ke
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await page.reload()
   await expect(names).toHaveCount(3)
-  expect((await names.allTextContents()).sort()).toEqual(original)
-  await expect(table.getByRole('radio', { name: chosen!, exact: true })).toBeChecked()
+  expect(await names.allTextContents()).toEqual(original)
+  await expect(table.getByRole('radio').first()).toBeChecked()
 })

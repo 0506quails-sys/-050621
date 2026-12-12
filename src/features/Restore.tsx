@@ -185,8 +185,8 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
         <p>추가 {plan.candidateAdditions.length}개 · 동일 {plan.candidateIdentical}개 · 현재 후보 유지 {plan.candidateKept}개</p>
       </>}
       {Boolean(plan.backup.envelope.data.rewards?.length) && <>
-        <h3>보상과 포인트</h3>
-        <p>새 보상 항목과 포인트 내역 {plan.rewardAdditions.length}개 · 현재 보상 설정 유지 {plan.rewardKept}개</p>
+        <h3>포인트 및 이전 보상 기록</h3>
+        <p>추가 {plan.rewardAdditions.length}개 · 기존 기록 유지 {plan.rewardKept}개</p>
         {plan.rewardConflict && <p role="alert" className="error">같은 ID에 서로 다른 포인트 사용 또는 분양 내역이 있어 이 백업을 복원할 수 없습니다.</p>}
       </>}
       {Boolean(plan.backup.envelope.data.creatures?.length) && <>
@@ -232,7 +232,7 @@ export function Restore({ repository, onExport, exporting, onRestored, beginWrit
       {Object.values(result.candidates).some(count => count > 0) &&
         <p>상대 후보 · 추가 {result.candidates.added}개 · 동일 {result.candidates.identical}개 · 유지 {result.candidates.kept}개</p>}
       {result.rewards && result.rewards.added + result.rewards.kept > 0 &&
-        <p>보상과 포인트 · 추가 {result.rewards.added}개 · 현재 보상 설정 유지 {result.rewards.kept}개</p>}
+        <p>포인트 및 이전 보상 기록 · 추가 {result.rewards.added}개 · 기존 기록 유지 {result.rewards.kept}개</p>}
       {result.creatures && result.creatures.added + result.creatures.kept > 0 &&
         <p>생태계 · 생물 {result.creatures.added}개 추가 · 현재 배치 {result.creatures.kept}개 유지</p>}
       {result.goals && result.goals.added + result.goals.kept + (result.goals.deleted ?? 0) + (result.goals.checksAdded ?? 0) + (result.goals.scheduleChangesAdded ?? 0) > 0 &&

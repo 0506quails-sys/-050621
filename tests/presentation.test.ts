@@ -1,6 +1,6 @@
 import type { RaceSession } from '../src/domain/race'
 import { expect, test } from 'vitest'
-import { assignOpponentNames, birdName, candidateNameKey } from '../src/features/opponentNames'
+import { BIRDS, birdName, candidateNameKey, raceNameKey } from '../src/features/opponentNames'
 import { describeAccuracy, describeTimeFactor, formatDuration, nextRaceDisplayTick } from '../src/features/presentation'
 
 test.each([
@@ -22,19 +22,14 @@ test('probability and time correction are described in user terms', () => {
   expect(describeTimeFactor(1)).toBe('기준과 같음')
 })
 
-test('duplicate names are disambiguated, and already assigned names survive reordering and additions', () => {
-  const keys = Array.from({ length: 100 }, (_, index) => candidateNameKey(String(index)))
-    .filter(key => birdName(key) === '박새')
-  expect(keys.length).toBeGreaterThanOrEqual(3)
-  const [first, second, third] = keys
-  const names = assignOpponentNames(new Map(), [{ key: first, created: 1 }, { key: second, created: 2 }])
-  expect(names.get(first)).toBe('박새')
-  expect(names.get(second)).toBe('박새 2')
-  const restored = new Map<string, string>(JSON.parse(JSON.stringify([...names])))
-  const expanded = assignOpponentNames(restored, [
-    { key: second, created: 2 }, { key: first, created: 1 }, { key: third, created: 0 },
-  ])
-  expect(expanded).toEqual(new Map([[first, '박새'], [second, '박새 2'], [third, '박새 3']]))
+test('every candidate has a plain bird name, and selecting it keeps that name in the race', () => {
+  const ids = Array.from({ length: 100 }, (_, index) => String(index))
+  const labels = ids.map(id => birdName(candidateNameKey(id)))
+  expect(new Set(labels)).toEqual(new Set(BIRDS))
+  for (const [index, id] of ids.entries()) {
+    expect(birdName(raceNameKey({ id: `race-${index}`, candidateId: id }))).toBe(labels[index])
+  }
+  expect(raceNameKey({ id: 'older-race' })).toBe('race:older-race')
 })
 
 test('schedules the next whole second or earlier action boundary against the start time', () => {

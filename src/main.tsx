@@ -3,12 +3,11 @@ import { Ecosystem } from './features/Ecosystem'
 import { goalDate, nextGoalMidnight, type Goal, type GoalData } from './domain/goals'
 import { GoalHome, GoalScreen } from './features/Goals'
 import type { TimeSelection, TimeSource } from './domain/timeRecommendation'
-import { useOpponentNames, raceNameKey } from './features/opponentNames'
+import { birdName, raceNameKey } from './features/opponentNames'
 import { formatDuration, formatRecordDate, outcomeLabels, scoreNumber } from './features/presentation'
 import { candidateRequests, type OpponentCandidate } from './domain/candidates'
 import { isActive, type RaceSession } from './domain/race'
 import type { RewardSummary } from './domain/rewards'
-import { Rewards } from './features/Rewards'
 import { RaceRecord, RaceView } from './features/Race'
 import { DailyQuote } from './features/DailyQuote'
 import { useRaceCountdown } from './features/useRaceCountdown'
@@ -54,7 +53,6 @@ function App() {
   const [ecosystemDirty, setEcosystemDirty] = useState(false)
   const [rest, setRest] = useState(false)
   const creatureRead = useRef(0)
-  const [rewardDirty, setRewardDirty] = useState(false)
   const [rewards, setRewards] = useState<RewardSummary>()
   const [rewardError, setRewardError] = useState('')
   const rewardRead = useRef(0)
@@ -63,7 +61,6 @@ function App() {
   const [writing, setWriting] = useState(false)
   const [races, setRaces] = useState<RaceSession[]>()
   const [candidates, setCandidates] = useState<OpponentCandidate[]>()
-  const opponentName = useOpponentNames(candidates, races)
   const [personalization, setPersonalization] = useState<boolean>()
   const [candidateError, setCandidateError] = useState('')
   const [raceError, setRaceError] = useState('')
@@ -428,7 +425,7 @@ function App() {
     return cleanup
   }, [countdownVisible])
   const blockUpdate = !records || !races || Boolean(listError || raceError || activeRace)
-    || writing || generating || exporting || registerDirty || manualCreateDirty || manualEditDirty || restoreDirty || rewardDirty || goalDirty || ecosystemDirty
+    || writing || generating || exporting || registerDirty || manualCreateDirty || manualEditDirty || restoreDirty || goalDirty || ecosystemDirty
     || records.some(set => (set.sourceType !== 'manual' || !set.archived) &&
       drafts.get(simulationDraftKey(set.id, set.sourceType === 'manual' ? set.revision : undefined))?.dirty)
 
@@ -530,7 +527,7 @@ function App() {
       </>}
       {page.kind === 'ecosystem' && <Ecosystem data={creatures} balance={rewardError ? undefined : rewards?.balance}
         writing={writing} error={ecosystemError || rewardError} onBuy={buyCreature} onPlace={placeCreature}
-        onHome={goHome} onRewards={() => navigate({ kind: 'rewards' })} onRestChange={setRest} onDirty={setEcosystemDirty} />}
+        onHome={goHome} onRestChange={setRest} onDirty={setEcosystemDirty} />}
       <div hidden={page.kind !== 'goals' && page.kind !== 'goal'}>
         <GoalScreen data={goals} today={today} writing={writing} goalsError={goalsError}
           visible={page.kind === 'goal' || page.kind === 'goals'}
@@ -545,10 +542,6 @@ function App() {
           onRestore={goal => writeGoal(() => repository.restoreGoal(goal))}
           onReactivate={goal => writeGoal(() => repository.reactivateGoal(goal))}
           onArchive={goal => writeGoal(() => repository.archiveGoal(goal))} onHome={goHome} onDirty={setGoalDirty} />
-      </div>
-      <div hidden={page.kind !== 'rewards'}>
-        <Rewards repository={repository} summary={rewardError ? undefined : rewards} loadError={rewardError} writing={writing}
-          beginWrite={beginWrite} endWrite={endWrite} refresh={refreshRewards} onDirty={setRewardDirty} />
       </div>
       <div hidden={page.kind !== 'restore'}>
         <Restore repository={repository} onExport={download} exporting={exporting} available={Boolean(records) && !listError}
@@ -611,7 +604,7 @@ function App() {
       {page.kind === 'simulation' && record?.sourceType === 'manual' && record.archived &&
         <p role="status">보관된 저장 세트는 새 경쟁을 준비할 수 없어요.</p>}
       {page.kind === 'simulation' && record && !(record.sourceType === 'manual' && record.archived) && <Simulation key={draftKey} record={record} draft={drafts.get(draftKey)}
-        opponentName={opponentName} candidates={candidates?.filter(item => item.plan.problemSet.id === record.id) ?? []}
+        candidates={candidates?.filter(item => item.plan.problemSet.id === record.id) ?? []}
         races={raceError ? undefined : races} enabled={personalization ?? true}
         disabled={writing || !races || !candidates || personalization === undefined || Boolean(candidateError || raceError)}
         activeRace={Boolean(activeRace)} generating={generating}
@@ -629,7 +622,7 @@ function App() {
             <h2><button type="button" className="plain" disabled={writing}
               onClick={() => navigate({ kind: 'race', id: race.id })}>{race.plan.problemSet.title}</button></h2>
             {race.roundMemo && <p className="muted">회차·범위 메모 · {race.roundMemo}</p>}
-            <p>{opponentName(raceNameKey(race))} · <span className={`race-outcome ${race.result?.outcome ?? 'cancelled'}`}>
+            <p>{birdName(raceNameKey(race))} · <span className={`race-outcome ${race.result?.outcome ?? 'cancelled'}`}>
               {outcomeLabels[race.result?.outcome ?? 'cancelled']}
             </span></p>
             {race.result && <p className="record-scores"><span>내 총점 <strong>{scoreNumber.format(race.result.user.total)}</strong></span>
@@ -643,12 +636,12 @@ function App() {
         {raceError || (races ? '경쟁을 찾을 수 없습니다. 목록에서 다시 선택하세요.' : '경쟁을 불러오는 중…')}
       </p>}
       {mountedRace && <div hidden={viewedRace?.id !== mountedRace.id}>
-        <RaceView key={mountedRace.id} race={mountedRace} opponent={opponentName(raceNameKey(mountedRace))} repository={repository} onChanged={onRaceChanged}
+        <RaceView key={mountedRace.id} race={mountedRace} opponent={birdName(raceNameKey(mountedRace))} repository={repository} onChanged={onRaceChanged}
           beginWrite={beginWrite} endWrite={endWrite} writing={writing} shown={viewedRace?.id === mountedRace.id}
-          onHome={goHome} rewards={rewardError ? undefined : rewards} quote={quote}
+          onHome={goHome} quote={quote}
           countdownPending={countdown.pending} onStart={() => { setFeedback(undefined); countdown.begin() }} />
       </div>}
-      {viewedRace && mountedRace?.id !== viewedRace.id && <RaceRecord race={viewedRace} opponent={opponentName(raceNameKey(viewedRace))} onHome={goHome} />}
+      {viewedRace && mountedRace?.id !== viewedRace.id && <RaceRecord race={viewedRace} opponent={birdName(raceNameKey(viewedRace))} onHome={goHome} />}
     </main>
     {countdownVisible && <main className="race-countdown" tabIndex={-1} ref={countdownMain} aria-label="경쟁 시작 준비 중">
       <DailyQuote quote={quote} variant="countdown" />

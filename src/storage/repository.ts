@@ -208,7 +208,7 @@ export function createRepository(factory?: IDBFactory, now = Date.now): Reposito
   return {
     ...raceRepository(open, createId, now),
     ...candidateRepository(open, createId, now),
-    ...rewardRepository(open, createId, now),
+    ...rewardRepository(open),
     ...goalRepository(open, createId, now),
     ...ecosystemRepository(open, now),
     async list() {

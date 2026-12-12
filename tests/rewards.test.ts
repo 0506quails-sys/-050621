@@ -4,7 +4,7 @@ import { transitionRace, type RaceSession } from '../src/domain/race'
 import type { AnalyzedProblemSet } from '../src/domain/problems'
 import type { AppSettings } from '../src/domain/settings'
 import { simulateOpponent } from '../src/domain/simulation'
-import type { RewardExchange, RewardQuote } from '../src/domain/rewards'
+import { victoryCredit, type RewardRecord } from '../src/domain/rewards'
 import { createRepository, DB_NAME } from '../src/storage/repository'
 import { validateBackup } from '../src/validation/backup'
 import fixture from './fixtures/stage1-algebra-backup.json'
@@ -32,11 +32,14 @@ function oldBackup(...ids: string[]) {
 }
 
 const repoFor = (db = new IDBFactory()) => createRepository(db, () => now)
-async function walletWithWins(...ids: string[]) {
-  const db = new IDBFactory()
-  const repo = repoFor(db)
-  await repo.restore(await repo.preview(oldBackup(...ids)), keep)
-  return { repo, db }
+
+function rewardBackup(ids: string[], previousRecords: RewardRecord[]) {
+  const { envelope } = oldBackup(...ids)
+  const previousCredits = ids.map(id => victoryCredit(historicRace(id))!)
+  const rewards = [...previousCredits, ...previousRecords]
+  return validateBackup({ ...envelope, backupFormatVersion: 4, databaseSchemaVersion: 4,
+    scope: { ...envelope.scope, stores: [...envelope.scope.stores, 'rewards'], rewardRecordCount: rewards.length },
+    data: { ...envelope.data, rewards } })
 }
 
 test('an upgrade credits each prior win and keeps the original race data and settings', async () => {
@@ -57,9 +60,10 @@ test('an upgrade credits each prior win and keeps the original race data and set
     request.onerror = () => reject(request.error)
   })
   const first = repoFor(db)
-  expect(await first.rewards()).toMatchObject({ balance: 5, ledgerSize: 1 })
-  expect(await repoFor(db).rewards()).toMatchObject({ balance: 5, ledgerSize: 1 })
-  expect((await first.backup()).data).toMatchObject({ raceSessions: [original], problemSets: [problem], appSettings: [settings] })
+  expect(await first.rewards()).toEqual({ balance: 5 })
+  expect(await repoFor(db).rewards()).toEqual({ balance: 5 })
+  expect((await first.backup()).data).toMatchObject({ raceSessions: [original], problemSets: [problem],
+    appSettings: [settings], rewards: [victoryCredit(original)] })
 })
 
 test('grading and marking one win share a transaction, even with a duplicate request from another tab', async () => {
@@ -100,37 +104,34 @@ test('grading and marking one win share a transaction, even with a duplicate req
   expect((await repo.rewards()).balance).toBe(5)
 })
 
-test('two matching confirmation quotes debit once, and exchange history survives editing and deleting a goal', async () => {
-  const { repo, db } = await walletWithWins('a', 'b')
-  expect(() => repo.saveReward('영화', 2.5)).toThrow('정수')
-  await repo.saveReward('영화', 5)
-  const summary = await repo.rewards()
-  const [item] = summary.items
-  const quote: RewardQuote = { ...summary, item }
-  await repo.setRewardGoal(item)
-  const results = await Promise.allSettled([repo.exchangeReward(quote), repoFor(db).exchangeReward(quote)])
-  expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
-  expect(await repo.rewards()).toMatchObject({ balance: 5, goal: item, exchanges: [{ name: '영화', points: 5, at: now }] })
-  await repo.saveReward('책', 6, item)
-  const changed = await repo.rewards()
-  expect(changed.goal).toMatchObject({ name: '책', points: 6 })
-  await expect(repo.exchangeReward({ ...changed, item: changed.items[0] })).rejects.toThrow('부족')
-  await repo.deleteReward(changed.items[0])
-  expect(await repo.rewards()).toMatchObject({ balance: 5, items: [], goal: undefined,
-    exchanges: [{ name: '영화', points: 5 }] })
+const previousItem = { id: 'item:walk', kind: 'item', name: '산책', points: 5, revision: 1, deleted: false } as const
+const previousGoal = { id: 'goal', kind: 'goal', itemId: previousItem.id } as const
+const previousExchange = { id: 'exchange:past', kind: 'exchange', itemId: previousItem.id,
+  name: previousItem.name, points: previousItem.points, at: now } as const
+
+test('a restored historical exchange still counts against the ecosystem balance', async () => {
+  const db = new IDBFactory()
+  const repo = repoFor(db)
+  const previous = rewardBackup(['a', 'b'], [previousItem, previousGoal, previousExchange])
+  await repo.restore(await repo.preview(previous), keep)
+  expect(await repoFor(db).rewards()).toEqual({ balance: 5 })
+  await expect(repo.purchaseCreature('tit', 'not-enough')).rejects.toThrow('부족')
+  expect(await repo.listCreatures()).toEqual([])
+  expect((await repo.backup()).data.rewards).toEqual(expect.arrayContaining([previousItem, previousGoal, previousExchange]))
 })
 
 test('backup merge preserves spent credits, existing edits and deletes and rejects a conflicting debit atomically', async () => {
-  const { repo } = await walletWithWins('fixed-win')
-  await repo.saveReward('산책', 5)
-  const before = validateBackup(await repo.backup())
-  const wallet = await repo.rewards()
-  await repo.exchangeReward({ ...wallet, item: wallet.items[0] })
-  await repo.deleteReward(wallet.items[0])
+  const repo = repoFor()
+  const before = rewardBackup(['fixed-win'], [previousItem, previousGoal])
+  const deletedItem = { ...previousItem, revision: 2, deleted: true }
+  const clearedGoal = { ...previousGoal, itemId: null }
+  const original = rewardBackup(['fixed-win'], [deletedItem, clearedGoal, previousExchange])
+  await repo.restore(await repo.preview(original), keep)
   const current = await repo.backup()
   for (const backup of [before, oldBackup('fixed-win'), validateBackup(current), validateBackup(current)]) {
     await repo.restore(await repo.preview(backup), keep)
-    expect(await repo.rewards()).toMatchObject({ balance: 0, items: [], exchanges: [{ name: '산책', points: 5 }] })
+    expect(await repo.rewards()).toEqual({ balance: 0 })
+    expect((await repo.backup()).data).toEqual(current.data)
   }
   const fresh = repoFor()
   const saved = validateBackup(current)
@@ -138,16 +139,13 @@ test('backup merge preserves spent credits, existing edits and deletes and rejec
   expect((await fresh.backup()).data).toEqual(current.data)
 
   const conflict = structuredClone(current)
-  ;(conflict.data.rewards!.find(record => record.kind === 'exchange') as RewardExchange).name = '충돌'
+  const exchange = conflict.data.rewards!.find(record => record.kind === 'exchange')!
+  exchange.name = '충돌'
   const invalid = validateBackup(conflict)
   await expect(repo.restore(await repo.preview(invalid), keep)).rejects.toThrow('교환 ID')
   expect((await repo.backup()).data).toEqual(current.data)
 
-  const another = repoFor()
-  await another.restore(await another.preview(before), keep)
-  const branch = await another.rewards()
-  await another.exchangeReward({ ...branch, item: branch.items[0] })
-  const fork = validateBackup(await another.backup())
+  const fork = rewardBackup(['fixed-win'], [previousItem, previousGoal, { ...previousExchange, id: 'exchange:fork' }])
   await expect(repo.restore(await repo.preview(fork), keep)).rejects.toThrow('잔액')
   expect((await repo.backup()).data).toEqual(current.data)
 })

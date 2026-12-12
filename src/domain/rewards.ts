@@ -5,7 +5,8 @@ export const WIN_POINTS = 5
 export const MAX_REWARD_NAME = 80
 export const REWARDS = 'rewards'
 
-export interface RewardItem {
+// Historical custom reward records remain part of backups and the point ledger.
+interface RewardItem {
   id: string
   kind: 'item'
   name: string
@@ -16,7 +17,7 @@ export interface RewardItem {
 
 interface RewardGoal { id: 'goal'; kind: 'goal'; itemId: string | null }
 interface VictoryCredit { id: string; kind: 'win'; raceId: string; points: typeof WIN_POINTS }
-export interface RewardExchange { id: string; kind: 'exchange'; itemId: string; name: string; points: number; at: number }
+interface RewardExchange { id: string; kind: 'exchange'; itemId: string; name: string; points: number; at: number }
 export interface CreaturePurchase {
   id: string
   kind: 'creature'
@@ -46,18 +47,4 @@ export function rewardBalance(records: RewardRecord[]) {
   return earned - spent
 }
 
-export function rewardSummary(records: RewardRecord[]) {
-  const items = records.filter((record): record is RewardItem => record.kind === 'item' && !record.deleted)
-  const target = records.find((record): record is RewardGoal => record.kind === 'goal')
-  const exchanges = records.filter((record): record is RewardExchange => record.kind === 'exchange')
-    .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id))
-  return {
-    balance: rewardBalance(records),
-    ledgerSize: records.filter(record => record.kind === 'win' || record.kind === 'exchange' || record.kind === 'creature').length,
-    items, goal: items.find(item => item.id === target?.itemId), exchanges,
-  }
-}
-
-export type RewardSummary = ReturnType<typeof rewardSummary>
-
-export interface RewardQuote { item: RewardItem; balance: number; ledgerSize: number }
+export interface RewardSummary { balance: number }

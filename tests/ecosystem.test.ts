@@ -21,7 +21,7 @@ async function fixtures(wins: number) {
   const open = () => Promise.resolve(db)
   const timestamp = 1_820_000_000_000
   const now = () => timestamp
-  const wallet = rewardRepository(open, () => 'test', now)
+  const wallet = rewardRepository(open)
   return { db, repo: ecosystemRepository(open, now), other: ecosystemRepository(open, now), wallet }
 }
 
@@ -33,11 +33,11 @@ test('price catalog stays explicit, and purchases persist in compatible habitats
   expect(results[0]).toMatchObject({ id: 'creature:first', speciesId: 'tit', placed: true })
   expect(SPECIES[results[0].speciesId].habitat).toBe('forest')
   expect(await other.listCreatures()).toEqual([results[0]])
-  expect(await wallet.rewards()).toMatchObject({ balance: 10, ledgerSize: 5 })
+  expect(await wallet.rewards()).toEqual({ balance: 10 })
   await expect(other.purchaseCreature('hermit', 'first')).rejects.toThrow('다른 생물')
   const second = await other.purchaseCreature('tit', 'second')
   expect(second.position).not.toEqual(results[0].position)
-  expect(await wallet.rewards()).toMatchObject({ balance: 0, ledgerSize: 6 })
+  expect(await wallet.rewards()).toEqual({ balance: 0 })
 })
 
 test.each([
@@ -53,19 +53,16 @@ test.each([
   expect(debit).toMatchObject({ kind: 'creature', speciesId: id, points, catalogVersion: CATALOG_VERSION })
 })
 
-test('concurrent purchases and exchanging a custom reward share the same spending limit', async () => {
+test('concurrent ecosystem purchases share the same spending limit', async () => {
   const { repo, other, wallet } = await fixtures(2)
-  await wallet.saveReward('자유 시간', 10)
-  const quote = await wallet.rewards()
   const results = await Promise.allSettled([
     repo.purchaseCreature('tit', 'first'),
     other.purchaseCreature('gull', 'second'),
-    wallet.exchangeReward({ item: quote.items[0], balance: quote.balance, ledgerSize: quote.ledgerSize }),
   ])
   expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(1)
-  expect(await wallet.rewards()).toMatchObject({ balance: 0, ledgerSize: 3 })
+  expect(await wallet.rewards()).toEqual({ balance: 0 })
   await expect(repo.purchaseCreature('clownfish', 'too-late')).rejects.toThrow('부족')
-  expect(await repo.listCreatures()).toHaveLength(results.slice(0, 2).filter(({ status }) => status === 'fulfilled').length)
+  expect(await repo.listCreatures()).toHaveLength(1)
 })
 
 test('an aborted transaction leaves both the owned creature and the wallet unmodified', async () => {
@@ -81,9 +78,9 @@ test('an aborted transaction leaves both the owned creature and the wallet unmod
     fail.mockRestore()
   }
   expect(await repo.listCreatures()).toEqual([])
-  expect(await wallet.rewards()).toMatchObject({ balance: 10, ledgerSize: 2 })
+  expect(await wallet.rewards()).toEqual({ balance: 10 })
   await expect(repo.purchaseCreature('tit', 'first')).resolves.toMatchObject({ placed: true })
-  expect(await wallet.rewards()).toMatchObject({ balance: 0, ledgerSize: 3 })
+  expect(await wallet.rewards()).toEqual({ balance: 0 })
 })
 
 test('storing, placing and repositioning owned creatures are free and reject stale edits', async () => {
@@ -98,7 +95,7 @@ test('storing, placing and repositioning owned creatures are free and reject sta
   expect(moved).toMatchObject({ placed: true, position: { x: .80, y: .39 }, purchasedAt: bought.purchasedAt })
   expect(await repo.listCreatures()).toEqual([moved])
   expect(await repo.purchaseCreature('clownfish', 'ocean')).toEqual(moved)
-  expect(await wallet.rewards()).toMatchObject({ balance: 0, ledgerSize: 3 })
+  expect(await wallet.rewards()).toEqual({ balance: 0 })
 })
 
 test('valid owned instances require an exact match to wallet entry, with the same species, cost and timestamp', async () => {

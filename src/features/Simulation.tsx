@@ -1,4 +1,4 @@
-import { candidateNameKey } from './opponentNames'
+import { birdName, candidateNameKey } from './opponentNames'
 import { describeAccuracy, describeTimeFactor } from './presentation'
 import { useMemo, useState, type FormEvent } from 'react'
 import { sameStoredValue } from '../domain/backup'
@@ -59,11 +59,10 @@ export function rememberSelection(problemId: string, candidateId?: string) {
 }
 
 export function Simulation({ record, draft, candidates, races, enabled, disabled, generating, activeRace,
-  onChange, onGenerate, onPrepare, onToggle, onResume, opponentName }: {
+  onChange, onGenerate, onPrepare, onToggle, onResume }: {
   record: ProblemSet
   draft?: SimulationDraft
   candidates: OpponentCandidate[]
-  opponentName: (key: string) => string
   races?: RaceSession[]
   enabled: boolean
   disabled: boolean
@@ -190,7 +189,7 @@ export function Simulation({ record, draft, candidates, races, enabled, disabled
               <th key={label} role="columnheader" scope="col">{label}</th>)}
           </tr></thead>
           <tbody role="rowgroup">{candidates.map(candidate => {
-            const name = opponentName(candidateNameKey(candidate.id))
+            const name = birdName(candidateNameKey(candidate.id))
             const checked = selected?.id === candidate.id
             return <tr role="row" className={checked ? 'candidate-selected' : undefined} key={candidate.id}>
               <td role="cell">
